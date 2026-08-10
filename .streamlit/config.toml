@@ -1,0 +1,18 @@
+[theme]
+base = "dark"
+primaryColor = "#ec2de2"
+backgroundColor = "#000000"
+secondaryBackgroundColor = "#0b1020"
+textColor = "#eef4ff"
+linkColor = "#39baff"
+borderColor = "#24345e"
+showWidgetBorder = true
+baseRadius = "0.65rem"
+buttonRadius = "0.65rem"
+font = "sans-serif"
+
+[server]
+headless = true
+
+[browser]
+gatherUsageStats = false
