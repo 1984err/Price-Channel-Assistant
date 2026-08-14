@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 import requests
+from taxonomy import enrich_catalog
 
 
 UA = {"User-Agent": "ChannelEdge/0.1 research-tool"}
@@ -40,15 +41,20 @@ def list_hyperliquid_markets() -> list[dict[str, Any]]:
     markets: list[dict[str, Any]] = []
     for dex_index, meta in enumerate(metas):
         dex_name = "" if dex_index == 0 else (dexes[dex_index] or {}).get("name", "")
-        for asset in meta.get("universe", []):
+        try:
+            _, contexts = _post(HYPERLIQUID_INFO, {"type": "metaAndAssetCtxs", "dex": dex_name})
+        except (requests.RequestException, KeyError, TypeError, ValueError):
+            contexts = []
+        for asset_index, asset in enumerate(meta.get("universe", [])):
             if asset.get("isDelisted"):
                 continue
+            context = contexts[asset_index] if asset_index < len(contexts) else {}
             markets.append({
                 "symbol": asset["name"], "dex": dex_name,
                 "max_leverage": asset.get("maxLeverage"), "size_decimals": asset.get("szDecimals"),
+                "day_notional_volume": float(context.get("dayNtlVlm") or 0),
             })
-    preferred = {"BTC": 0, "xyz:GOLD": 1, "xyz:XYZ100": 2, "xyz:MU": 3, "xyz:NVDA": 4, "xyz:SNDK": 5}
-    return sorted(markets, key=lambda item: (preferred.get(item["symbol"], 100), item["symbol"]))
+    return enrich_catalog(markets)
 
 
 def _hyperliquid_context(symbol: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -64,7 +70,7 @@ INTERVAL_MS = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000, "8h": 28_800_0
 HL_INTERVAL = {"15m": "15m", "1h": "1h", "4h": "4h", "8h": "8h", "1d": "1d", "1wk": "1w"}
 
 
-def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSnapshot:
+def fetch_hyperliquid_candles(symbol: str, interval: str, limit: int = 1200) -> pd.DataFrame:
     symbol = symbol.strip()
     now_ms = int(time.time() * 1000)
     width = INTERVAL_MS[interval]
@@ -79,6 +85,12 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
     } for item in raw if int(item["T"]) < now_ms]
     if not rows:
         raise ValueError(f"No completed Hyperliquid candles returned for {symbol}.")
+    return pd.DataFrame(rows).tail(limit)
+
+
+def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSnapshot:
+    symbol = symbol.strip()
+    candles = fetch_hyperliquid_candles(symbol, interval, limit)
 
     asset, context = _hyperliquid_context(symbol)
     extras: dict[str, Any] = {
@@ -88,7 +100,7 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
         "funding_rate": float(context["funding"]), "open_interest": float(context["openInterest"]),
         "day_notional_volume": float(context["dayNtlVlm"]), "max_leverage": asset.get("maxLeverage"),
     }
-    latest_ny = pd.Timestamp(rows[-1]["time"]).tz_convert(ZoneInfo("America/New_York"))
+    latest_ny = pd.Timestamp(candles.iloc[-1]["time"]).tz_convert(ZoneInfo("America/New_York"))
     if ":" in symbol and symbol != "hyna:BTC":
         if latest_ny.weekday() >= 5:
             extras["underlying_session"] = "weekend / underlying closed"
@@ -117,7 +129,7 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
         extras["recent_trade_notional"] = buys + sells
     except (requests.RequestException, KeyError, TypeError, ValueError):
         warnings.append("Hyperliquid recent-trade context was unavailable.")
-    return MarketSnapshot(pd.DataFrame(rows).tail(limit), "Hyperliquid public API", extras, warnings)
+    return MarketSnapshot(candles, "Hyperliquid public API", extras, warnings)
 
 
 def binance_symbol(ticker: str) -> str:

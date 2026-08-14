@@ -34,14 +34,14 @@ def test_top_contact_is_recognized_as_reaction():
     result = analyze_lane(frame, "Top of lane", frame.time.iloc[0], boundary[0], frame.time.iloc[-10], boundary[-10], {})
     assert result["eligible"]
     assert result["line_price"] > boundary[-1] - .001
-    assert result["verdict"] in {"REJECTION READY", "STAND ASIDE", "BREAKOUT PRESSURE"}
+    assert result["verdict"] == "UPPER REJECTION CONFIRMED"
 
 
 def test_bottom_contact_is_recognized_as_reaction():
     frame, boundary = lane_candles("bottom")
     result = analyze_lane(frame, "Bottom of lane", frame.time.iloc[0], boundary[0], frame.time.iloc[-10], boundary[-10], {})
     assert result["eligible"]
-    assert result["verdict"] in {"BOUNCE READY", "STAND ASIDE", "BREAKDOWN PRESSURE"}
+    assert result["verdict"] == "LOWER BOUNCE CONFIRMED"
 
 
 def test_score_is_bounded():
@@ -50,6 +50,25 @@ def test_score_is_bounded():
         "funding_rate": .2, "fear_greed": 99, "taker_buy_sell_ratio": 4,
     })
     assert 0 <= result["score"] <= 100
+
+
+def test_general_context_cannot_override_confirmed_boundary_reaction():
+    frame, boundary = lane_candles("top")
+    neutral = analyze_lane(frame, "Top of lane", frame.time.iloc[0], boundary[0], frame.time.iloc[-10], boundary[-10], {})
+    extreme = analyze_lane(frame, "Top of lane", frame.time.iloc[0], boundary[0], frame.time.iloc[-10], boundary[-10], {
+        "funding_rate": -1, "open_interest_change_pct": 500, "fear_greed": 100,
+        "book_imbalance": 1, "oracle_basis_bps": 500,
+    })
+    assert neutral["verdict"] == extreme["verdict"] == "UPPER REJECTION CONFIRMED"
+
+
+def test_two_outside_closes_are_accepted_breakout():
+    frame, boundary = lane_candles("top")
+    frame.loc[len(frame) - 2, ["open", "high", "low", "close"]] = [boundary[-2] - .1, boundary[-2] + .7, boundary[-2] - .1, boundary[-2] + .2]
+    frame.loc[len(frame) - 1, ["open", "high", "low", "close"]] = [boundary[-1] + .2, boundary[-1] + .8, boundary[-1] + .1, boundary[-1] + .3]
+    result = analyze_lane(frame, "Top of lane", frame.time.iloc[0], boundary[0], frame.time.iloc[-10], boundary[-10], {})
+    assert result["verdict"] == "BREAKOUT ACCEPTED"
+    assert not result["eligible"]
 
 
 def test_neutral_proposals_do_not_require_trade_direction():

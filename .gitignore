@@ -16,7 +16,15 @@ htmlcov/
 !.env.example
 .channel-edge.pid
 .channel-edge.port
+.collector-service.pid
+.collector-service.lock
+.collector-heartbeat.json
+.collector-heartbeat.json.tmp
+.collector-paused
+.collector-scan-now
+.backfill.pid
+.backfill-status.json
 *.log
-data/channel_edge.db*
-data/screenshots/
-data/exports/
+# Local research history can contain private strategy context. Keep all generated data out of Git.
+data/**
+!data/.gitkeep

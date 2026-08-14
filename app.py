@@ -1,8 +1,5 @@
 from __future__ import annotations
 
-import json
-from datetime import datetime, timezone
-
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
@@ -11,33 +8,46 @@ from dotenv import load_dotenv
 load_dotenv()
 
 from analysis_engine import analyze_lane
-from fred_data import macro_snapshot
-from hermes_adapter import configured as hermes_configured, review_setup
-from journal import comparable_stats, evaluate_pending, journal_frame, record_market_snapshot, save_setup
+from guidance import estimate_guidance
+from journal import (evaluate_pending, favorite_markets, passive_event_dataset, passive_events_frame,
+                     record_market_snapshot, save_setup, set_market_favorite)
 from lane_detection import add_channel, propose_neutral_lanes
 from market_data import list_hyperliquid_markets, load_market
+from research_service import (autostart_enabled, backfill_status, ensure_running, request_scan,
+                              service_status, set_autostart, start_backfill, start_service, stop_service)
 
 
 st.set_page_config(page_title="Price Channel Assistant", page_icon="PCA", layout="wide")
 st.markdown(
     """
     <style>
-    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] { background: #000000; }
-    [data-testid="stSidebar"] { background: #000000; border-right: 1px solid #213564; }
+    .stApp, [data-testid="stAppViewContainer"], [data-testid="stHeader"] { background: #000; }
+    [data-testid="stSidebar"] { background: #000; border-right: 1px solid #213564; }
     [data-testid="stImage"] button { display: none !important; }
-    [data-testid="stMetric"] { background: linear-gradient(145deg, #0b1020, #080912); border: 1px solid #24345e; border-radius: 12px; padding: 12px; }
-    .stButton > button[kind="primary"] { background: linear-gradient(90deg, #e52cdd, #7f3dff); border: 1px solid #ff5bf3; color: white; }
-    .stButton > button:not([kind="primary"]) { border: 1px solid #2e82c9; }
-    [data-baseweb="tab-list"] { border-bottom: 1px solid #24345e; }
-    h1, h2, h3 { letter-spacing: 0.02em; }
+    [data-testid="stMetric"] { background:#0b1020; border:1px solid #24345e; border-radius:12px; padding:12px; }
+    .stButton > button[kind="primary"] { background:linear-gradient(90deg,#e52cdd,#7f3dff); border:1px solid #ff5bf3; color:white; }
+    .stButton > button:not([kind="primary"]) { border:1px solid #2e82c9; }
+    h1,h2,h3 { letter-spacing:.02em; }
     </style>
     """,
     unsafe_allow_html=True,
 )
-logo_left, logo_center, logo_right = st.columns([1, 5, 1])
-with logo_center:
+_, logo, _ = st.columns([1, 5, 1])
+with logo:
     st.image("assets/price-channel-assistant-logo.png", width="stretch")
-st.caption("Neutral Hyperliquid channel analysis · channels first, trade direction second")
+st.caption("Channel reaction guidance that improves as comparable events accumulate")
+
+
+if "research_service_checked" not in st.session_state:
+    ensure_running()
+    st.session_state["research_service_checked"] = True
+
+
+def research_counts() -> tuple[int, int]:
+    data = passive_events_frame(limit=1_000_000)
+    if data.empty:
+        return 0, 0
+    return len(data), int(data.status.eq("complete").sum())
 
 
 @st.cache_data(ttl=300, show_spinner=False)
@@ -45,7 +55,7 @@ def market_catalog() -> list[dict]:
     return list_hyperliquid_markets()
 
 
-def chart(frame: pd.DataFrame, symbol: str, height: int = 500) -> go.Figure:
+def chart(frame: pd.DataFrame, symbol: str) -> go.Figure:
     df = frame.tail(180)
     fig = go.Figure(go.Candlestick(
         x=df.time, open=df.open, high=df.high, low=df.low, close=df.close, name=symbol,
@@ -57,205 +67,225 @@ def chart(frame: pd.DataFrame, symbol: str, height: int = 500) -> go.Figure:
         fig.add_trace(go.Scatter(x=df.time, y=df.ema50, name="EMA 50", line={"width": 1, "color": "#eaf1ff"}))
     if "boundary" in df:
         fig.add_trace(go.Scatter(x=df.time, y=df.boundary, name="Active boundary", line={"width": 3, "color": "#8cff43"}))
-    if "opposite_boundary" in df:
         fig.add_trace(go.Scatter(x=df.time, y=df.opposite_boundary, name="Opposite boundary", line={"width": 2, "color": "#39baff"}))
         fig.add_trace(go.Scatter(x=df.time, y=df.lane_midpoint, name="Channel midpoint", line={"width": 1, "dash": "dot", "color": "#7885a6"}))
-    fig.update_layout(height=height, template="plotly_dark", paper_bgcolor="#030307", plot_bgcolor="#030307", xaxis_rangeslider_visible=False,
-                      margin=dict(l=10, r=10, t=20, b=10))
+    fig.update_layout(height=520, template="plotly_dark", paper_bgcolor="#000", plot_bgcolor="#000",
+                      xaxis_rangeslider_visible=False, margin=dict(l=10, r=10, t=20, b=10))
     return fig
 
 
 try:
     catalog = market_catalog()
 except Exception as exc:
-    catalog = [{"symbol": item} for item in ["BTC", "xyz:GOLD", "xyz:XYZ100", "xyz:MU", "xyz:NVDA", "xyz:SNDK"]]
-    st.warning(f"Live market discovery failed; using the priority list: {exc}")
-symbols = [item["symbol"] for item in catalog]
+    catalog = [{"symbol": item, "day_notional_volume": 0, "asset_class": "unknown",
+                "liquidity_group": "unknown", "volume_percentile": 0}
+               for item in ["BTC", "xyz:GOLD", "xyz:XYZ100"]]
+    st.warning(f"Live market discovery failed: {exc}")
+
+favorites = favorite_markets()
+catalog.sort(key=lambda item: (0 if item["symbol"] in favorites else 1,
+                               -float(item.get("day_notional_volume") or 0)))
+details = {item["symbol"]: item for item in catalog}
+symbols = list(details)
 
 with st.sidebar:
-    st.header("Channel scan")
-    ticker = st.selectbox("Hyperliquid market", symbols)
-    timeframe_options = {"15 minutes": "15m", "1 hour": "1h", "4 hours": "4h", "8 hours": "8h", "1 day": "1d", "1 week": "1wk"}
-    timeframe_label = st.selectbox("Timeframe", list(timeframe_options), index=2)
+    st.page_link("app.py", label="Channel Assistant", icon="🏠")
+    st.page_link("pages/Boundary_Opportunities.py", label="Boundary Opportunities", icon="🎯")
+    st.page_link("pages/Pattern_Research.py", label="Pattern Research", icon="📊")
+    st.divider()
+    st.header("Research collection")
+    research = service_status()
+    total_events, completed_events = research_counts()
+    if research["running"]:
+        st.success("Running automatically")
+    else:
+        st.error("Stopped — no new research is being collected")
+    if research.get("last_scan"):
+        last_scan = pd.to_datetime(research["last_scan"], utc=True, errors="coerce")
+        st.caption(f"Last full scan: {last_scan.strftime('%Y-%m-%d %H:%M UTC') if pd.notna(last_scan) else research['last_scan']}")
+    else:
+        st.caption("Waiting for the first full market scan")
+    st.caption(f"{total_events:,} channel contacts · {completed_events:,} completed outcomes")
+    control_left, control_right = st.columns(2)
+    if research["running"]:
+        if control_left.button("Stop", width="stretch", key="stop_research"):
+            ok, message = stop_service()
+            (st.success if ok else st.error)(message)
+            st.rerun()
+    else:
+        if control_left.button("Start", type="primary", width="stretch", key="start_research"):
+            ok, message = start_service()
+            (st.success if ok else st.error)(message)
+            st.rerun()
+    if control_right.button("Refresh status", width="stretch", key="refresh_research"):
+        st.rerun()
+    if st.button("Scan markets now", width="stretch", key="scan_now"):
+        ok, message = request_scan()
+        (st.success if ok else st.error)(message)
+    st.caption("Scan now requests a new full scan. Refresh status only reloads the numbers shown here.")
+    backfill = backfill_status()
+    if backfill.get("running"):
+        st.info("Historical backfill is running in the background")
+    elif backfill.get("state") == "complete":
+        st.caption("Historical backfill completed")
+    elif backfill.get("state") == "failed":
+        st.error(f"Backfill failed: {backfill.get('error', 'unknown error')}")
+    if st.button("Run historical backfill", width="stretch", disabled=bool(backfill.get("running"))):
+        ok, message = start_backfill()
+        (st.success if ok else st.error)(message)
+        if ok:
+            st.rerun()
+    automatic = autostart_enabled()
+    desired_automatic = st.checkbox("Start automatically when I sign in", value=automatic)
+    if desired_automatic != automatic:
+        ok, message = set_autostart(desired_automatic)
+        (st.success if ok else st.error)(message)
+        if ok:
+            st.rerun()
+    st.divider()
+    st.header("Analyze a channel reaction")
+    requested_ticker = st.session_state.get("opportunity_ticker")
+    ticker_index = symbols.index(requested_ticker) if requested_ticker in symbols else 0
+    ticker = st.selectbox(
+        "Market", symbols, index=ticker_index,
+        format_func=lambda symbol: f"{'★ ' if symbol in favorites else ''}{symbol} · ${float(details[symbol].get('day_notional_volume') or 0):,.0f} volume",
+    )
+    is_favorite = ticker in favorites
+    chosen_favorite = st.checkbox("Keep at top", value=is_favorite, key=f"favorite_{ticker}")
+    if chosen_favorite != is_favorite:
+        set_market_favorite(ticker, chosen_favorite)
+        st.rerun()
+    timeframe_options = {"15 minutes": "15m", "1 hour": "1h", "4 hours": "4h", "8 hours": "8h", "1 day": "1d"}
+    requested_timeframe = st.session_state.get("opportunity_timeframe", "4h")
+    timeframe_index = list(timeframe_options.values()).index(requested_timeframe) if requested_timeframe in timeframe_options.values() else 2
+    timeframe_label = st.selectbox("Channel timeframe", list(timeframe_options), index=timeframe_index)
     interval = timeframe_options[timeframe_label]
-    propose_clicked = st.button("1 · Find channels", width="stretch")
+    find_clicked = st.button("1 · Find channels", width="stretch")
 
-    if propose_clicked:
+    if find_clicked:
         try:
-            with st.spinner("Loading Hyperliquid and fitting the lane..."):
-                snap = load_market(ticker, "Hyperliquid", interval)
-                snap.extras = record_market_snapshot(ticker, snap.extras)
-                proposals = propose_neutral_lanes(snap.candles)
+            with st.spinner("Finding channel structures..."):
+                channel_snapshot = load_market(ticker, "Hyperliquid", interval)
+                proposals = propose_neutral_lanes(channel_snapshot.candles)
                 st.session_state["candidate"] = {
-                    "ticker": ticker, "interval": interval, "snapshot": snap, "proposals": proposals,
+                    "ticker": ticker, "interval": interval, "snapshot": channel_snapshot, "proposals": proposals,
                 }
                 st.session_state.pop("analysis", None)
                 st.rerun()
         except Exception as exc:
-            st.error(f"Could not propose a lane: {exc}")
+            st.error(f"Could not find channels: {exc}")
 
     candidate = st.session_state.get("candidate")
     candidate_matches = bool(candidate and candidate["ticker"] == ticker and candidate["interval"] == interval)
     if candidate and not candidate_matches:
-        st.info("Market or timeframe changed. Run a new channel scan.")
+        st.info("Market or timeframe changed. Find channels again.")
     if candidate_matches:
-        st.divider()
-        st.caption("Review the ranked channels")
-        proposal_options = list(range(len(candidate["proposals"])))
+        options = list(range(len(candidate["proposals"])))
         proposal_index = st.selectbox(
-            "Channel", proposal_options,
+            "Detected channel", options,
             format_func=lambda index: (
                 f"{index + 1}. {candidate['proposals'][index]['channel_direction']} · "
-                f"{candidate['proposals'][index]['detected_position']} · "
-                f"{'reaction found' if candidate['proposals'][index]['reaction_found'] else 'no recent reaction'}"
+                f"{candidate['proposals'][index]['detected_position']}"
             ),
         )
-        selected_proposal = candidate["proposals"][proposal_index]
-        analyze_clicked = st.button("2 · Analyze selected channel", type="primary", width="stretch")
+        selected = candidate["proposals"][proposal_index]
+        analyze_clicked = st.button("2 · Analyze reaction", type="primary", width="stretch")
     else:
         analyze_clicked = False
-    st.caption("No wallet or trading permission is used. Analysis reads public Hyperliquid data only.")
+    st.caption("Public market data only. No wallet or trading permission is used.")
 
 if analyze_clicked and candidate_matches:
     try:
-        with st.spinner("Freezing and evaluating the selected channel..."):
-            snap = candidate["snapshot"]
-            lane_position = selected_proposal["lane_position"]
+        with st.spinner("Comparing this reaction with collected events..."):
+            reaction_interval = "15m" if interval == "15m" else "1h"
+            reaction_snapshot = candidate["snapshot"] if reaction_interval == interval else load_market(ticker, "Hyperliquid", reaction_interval)
+            reaction_snapshot.extras = record_market_snapshot(ticker, reaction_snapshot.extras)
             result = analyze_lane(
-                snap.candles, lane_position, selected_proposal["anchor1_time"], selected_proposal["anchor1_price"],
-                selected_proposal["anchor2_time"], selected_proposal["anchor2_price"], snap.extras,
-                selected_proposal["opposite_offset"],
+                reaction_snapshot.candles, selected["lane_position"], selected["anchor1_time"], selected["anchor1_price"],
+                selected["anchor2_time"], selected["anchor2_price"], reaction_snapshot.extras,
+                selected["opposite_offset"],
             )
-            evaluated = evaluate_pending(ticker, interval, snap.candles)
-            setup_id, created = save_setup(result, {
-                "ticker": ticker, "market": "Hyperliquid", "interval": interval,
-                "line_role": lane_position, "line_price": result["line_price"], "extras": snap.extras,
-            }, None)
+            research_interval = f"{interval} channel / {reaction_interval} reaction"
+            evaluate_pending(ticker, research_interval, reaction_snapshot.candles)
+            if result["event_time"]:
+                save_setup(result, {
+                    "ticker": ticker, "market": "Hyperliquid", "interval": research_interval,
+                    "line_role": selected["lane_position"], "line_price": result["line_price"],
+                    "extras": reaction_snapshot.extras,
+                })
             st.session_state["analysis"] = {
-                "result": result, "source": snap.source, "warnings": snap.warnings,
-                "extras": snap.extras, "macro": macro_snapshot(), "ticker": ticker,
-                "interval": interval, "line_role": lane_position, "setup_id": setup_id,
-                "created": created, "evaluated": evaluated,
-                "proposal_index": proposal_index, "channel_direction": selected_proposal["channel_direction"],
-                "stats": comparable_stats(interval, lane_position, result["regime"]),
+                "ticker": ticker, "interval": interval, "proposal_index": proposal_index,
+                "direction": selected["channel_direction"], "result": result,
+                "extras": reaction_snapshot.extras,
             }
     except Exception as exc:
-        st.error(f"Could not analyze the selected channel: {exc}")
+        st.error(f"Could not analyze this reaction: {exc}")
 
-analysis_tab, journal_tab, method_tab = st.tabs(["Lane analysis", "Research journal", "Method"])
+if candidate_matches:
+    st.plotly_chart(chart(add_channel(candidate["snapshot"].candles, selected), ticker), width="stretch")
+    st.caption(
+        f"{selected['channel_direction']} channel · {selected['detected_position']} · "
+        f"{selected['touches']} fitted contacts. Select another detected channel if this one does not match the structure you are studying."
+    )
+else:
+    st.info("Choose a market and timeframe, then select **Find channels**.")
 
-with analysis_tab:
-    if candidate_matches:
-        proposal = selected_proposal
-        proposed_frame = add_channel(candidate["snapshot"].candles, proposal)
-        st.plotly_chart(chart(proposed_frame, ticker), width="stretch")
-        st.caption(
-            f"{proposal['channel_direction']} channel · {proposal['detected_position']} · "
-            f"{proposal['touches']} fitted contacts · structure score {proposal['fit_score']:.0f}/100. "
-            "Choose another ranked channel if this structure is not useful."
+package = st.session_state.get("analysis")
+if package and candidate_matches and package["ticker"] == ticker and package["proposal_index"] == proposal_index:
+    result, extras = package["result"], package["extras"]
+    observed_labels = {
+        "UPPER REJECTION CONFIRMED": "Price has returned from the upper boundary",
+        "LOWER BOUNCE CONFIRMED": "Price has returned from the lower boundary",
+        "UPPER REJECTION DEVELOPING": "Upper-boundary return is developing",
+        "LOWER BOUNCE DEVELOPING": "Lower-boundary return is developing",
+        "CONTACT UNRESOLVED": "Boundary contact is unresolved",
+        "NO BOUNDARY EVENT": "No recent boundary contact",
+        "BREAKOUT ACCEPTED": "Price is holding above the upper boundary",
+        "BREAKDOWN ACCEPTED": "Price is holding below the lower boundary",
+    }
+    st.header(observed_labels.get(result["verdict"], result["verdict"]))
+    ratio = extras.get("recent_taker_buy_sell_ratio")
+    current_features = {
+        "cvd_share": None if ratio is None else (float(ratio) - 1) / max(float(ratio) + 1, 1e-12),
+        "open_interest_change_pct": extras.get("open_interest_change_pct"),
+        "book_imbalance": extras.get("book_imbalance"), "spread_bps": extras.get("spread_bps"),
+    }
+    meta = details[ticker]
+    estimate = estimate_guidance(
+        passive_event_dataset(), ticker=ticker, timeframe=interval,
+        side="Upper" if result["lane_position"] == "Top of lane" else "Lower",
+        direction=package["direction"], distance_atr=abs(float(result["distance_atr"])),
+        asset_class=meta.get("asset_class"), liquidity_group=meta.get("liquidity_group"),
+        current_features=current_features,
+    )
+    if estimate["available"]:
+        estimates = {row["Outcome"]: row for row in estimate["rows"]}
+        cols = st.columns(3)
+        for column, outcome in zip(cols, ("Rejection", "Breakthrough", "Unresolved / chop")):
+            row = estimates[outcome]
+            column.metric(outcome, f"{row['Estimate']:.0%}", f"range {row['Low']:.0%}–{row['High']:.0%}")
+        leader = max(estimate["rows"], key=lambda row: row["Estimate"])
+        st.info(
+            f"Current research leans toward **{leader['Outcome'].lower()}**, but evidence is {estimate['status'].lower()}. "
+            f"Based on {estimate['events']} completed comparable events ({estimate['comparison_scope']}; {estimate['tier']})."
         )
     else:
-        st.info("Choose a Hyperliquid market, then select **Find channels**.")
+        st.warning(f"Guidance unavailable: {estimate['reason']} Run the historical backfill and keep the collector active.")
 
-    package = st.session_state.get("analysis")
-    if package and candidate_matches and package["ticker"] == ticker and package.get("proposal_index") == proposal_index:
-        result = package["result"]
-        if package["created"]:
-            st.success(f"Setup #{package['setup_id']} was saved with the selected channel.")
-        else:
-            st.info(f"Exact duplicate of setup #{package['setup_id']}; no second record was created.")
-        if package["evaluated"]:
-            st.caption(f"Added {package['evaluated']} matured outcome labels from earlier setups.")
+    st.subheader("What the line is doing now")
+    summary = [
+        f"Price is {abs(result['distance_atr']):.2f} ATR from the projected boundary.",
+        "A sweep beyond the boundary was observed." if result["sweep"] else "No qualifying sweep was observed.",
+        "The latest completed reaction candle is inside the channel." if result["closed_inside"] else "The latest completed reaction candle is outside the channel.",
+        "Outward pressure failed to hold price outside." if result["pressure_failure"] else "No pressure-failure anomaly is currently confirmed.",
+    ]
+    st.markdown("\n".join(f"- {item}" for item in summary))
+    st.caption("Guidance is descriptive and provisional. The background collector improves the comparison set over time; no profitable edge is guaranteed.")
 
-        colors = {"REJECTION READY": "#16c784", "BOUNCE READY": "#16c784", "WAIT FOR REACTION": "#f5b942",
-                  "STAND ASIDE": "#f5b942", "BREAKOUT PRESSURE": "#ea3943", "BREAKDOWN PRESSURE": "#ea3943"}
-        decision_labels = {
-            "REJECTION READY": "SHORT SETUP SUPPORTED",
-            "BOUNCE READY": "LONG SETUP SUPPORTED",
-            "WAIT FOR REACTION": "WAIT — REACTION NOT CONFIRMED",
-            "STAND ASIDE": "NO TRADE — SIGNALS ARE MIXED",
-            "BREAKOUT PRESSURE": "DO NOT SHORT — BREAKOUT RISK",
-            "BREAKDOWN PRESSURE": "DO NOT GO LONG — BREAKDOWN RISK",
-        }
-        st.markdown(f"<h2 style='color:{colors[result['verdict']]};margin-bottom:0'>{decision_labels[result['verdict']]}</h2>", unsafe_allow_html=True)
-        if not result["eligible"]:
-            st.warning("No qualifying event: a recent completed candle must contact the moving boundary and close back inside the lane.")
-        c1, c2, c3, c4, c5 = st.columns(5)
-        c1.metric("Return-inside score", f"{result['score']} / 100", help="Evidence that price will move back inside the lane. This is not a win probability.")
-        c2.metric("Data coverage", f"{result['confidence']}%")
-        c3.metric("Projected boundary", f"{result['line_price']:,.4f}")
-        c4.metric("Distance", f"{result['distance_atr']:+.2f} ATR")
-        c5.metric("Regime", result["regime"])
-
-        left, right = st.columns([3, 2])
-        with left:
-            st.subheader("Evidence ledger")
-            st.dataframe([{"Group": e["group"], "Signal": e["name"], "Reading": e["value"],
-                           "Return-inside points": e["points"], "Meaning": e["interpretation"]}
-                          for e in result["evidence"]], hide_index=True, width="stretch")
-        with right:
-            st.subheader("Decision map")
-            if result["verdict"] in {"REJECTION READY", "BOUNCE READY"}:
-                action = "Short confirmation" if result["lane_position"] == "Top of lane" else "Long confirmation"
-                st.write(f"**{action}:** {result['trigger']:,.4f}")
-                st.write(f"**Invalidation:** {result['invalidation']:,.4f}")
-                st.write(f"**1R / 2R:** {result['targets'][0]:,.4f} / {result['targets'][1]:,.4f}")
-                if result["lane_targets"]:
-                    st.write(f"**Midpoint / far boundary:** {result['lane_targets'][0]:,.4f} / {result['lane_targets'][1]:,.4f}")
-            else:
-                if result["lane_position"] == "Top of lane":
-                    st.warning("Do not short this top reaction yet. The rejection is not strong enough, and price may continue above the lane. This is not a recommendation to go long.")
-                else:
-                    st.warning("Do not go long on this bottom reaction yet. The bounce is not strong enough, and price may continue below the lane. This is not a recommendation to short.")
-            stats = package["stats"]
-            if stats["n"] >= 30:
-                st.metric("10-candle expected R", f"{stats['expected_r']:+.2f}R")
-                st.caption(f"{stats['n']} comparable forward outcomes; {stats['win_rate']:.0%} ended positive.")
-            else:
-                st.info(f"Research mode: {stats['n']} / 30 comparable outcomes. Probability remains hidden.")
-
-        with st.expander("Hyperliquid and macro context"):
-            st.json({"hyperliquid": package["extras"], "fred": package["macro"]})
-        if hermes_configured() and st.button("Ask local Hermes to review this setup"):
-            try:
-                payload = {k: v for k, v in result.items() if k != "data"}
-                payload["hyperliquid"] = package["extras"]
-                payload["macro"] = package["macro"]
-                st.session_state["hermes_review"] = review_setup(payload)
-            except Exception as exc:
-                st.error(f"Hermes review failed: {exc}")
-        if st.session_state.get("hermes_review"):
-            st.markdown(st.session_state["hermes_review"])
-        for warning in package["warnings"]:
-            st.warning(warning)
-        export = {k: v for k, v in result.items() if k != "data"}
-        export.update({"setup_id": package["setup_id"], "ticker": ticker, "source": package["source"]})
-        st.download_button("Download setup JSON", json.dumps(export, indent=2, default=str),
-                           f"setup-{package['setup_id']}-{ticker.replace(':', '-')}.json", "application/json")
-
-with journal_tab:
-    journal = journal_frame()
-    if journal.empty:
-        st.info("The journal will populate after the first approved lane analysis.")
-    else:
-        completed = journal.dropna(subset=["r_10"])
-        j1, j2, j3 = st.columns(3)
-        j1.metric("Frozen setups", len(journal))
-        j2.metric("10-candle outcomes", len(completed))
-        j3.metric("Average realized R", f"{completed.r_10.mean():+.2f}R" if len(completed) else "Collecting")
-        st.dataframe(journal, hide_index=True, width="stretch")
-        st.download_button("Download journal CSV", journal.to_csv(index=False), "channel-edge-journal.csv", "text/csv")
-
-with method_tab:
-    st.subheader("What is measured")
+with st.expander("How this works"):
     st.markdown(
-        "- Hyperliquid is the execution-market source of truth, including HIP-3 markets.\n"
-        "- A lane is two parallel moving boundaries; the active boundary is fitted from confirmed pivots.\n"
-        "- The proposal remains editable and is frozen only after approval.\n"
-        "- A reaction requires contact and a completed close back inside the lane.\n"
-        "- At the top, weak rejection evidence means do not short. At the bottom, weak bounce evidence means do not go long.\n"
-        "- A warning against one trade direction is not a recommendation to trade the opposite direction.\n"
-        "- FRED context is recorded but receives no assumed directional weight.\n"
-        "- Expected R is hidden until 30 comparable forward outcomes exist."
+        "The visible app stays simple. In the background, the collector watches qualified Hyperliquid markets on "
+        "15-minute, 4-hour and daily channels. It stores normalized approach, contact and after-contact measurements, "
+        "then labels strong rejection, strong breakthrough, break-then-reject and chop outcomes. Guidance searches the "
+        "most specific reliable sample available: exact asset, then asset class and liquidity group, then the wider market."
     )
-    st.caption(f"UTC time: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M')}")

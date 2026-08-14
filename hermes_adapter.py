@@ -23,10 +23,10 @@ def local_available() -> bool:
 
 def _prompt(payload: dict[str, Any]) -> str:
     return (
-        "You are the adversarial reviewer for a trading research tool. Use clear, direct trade language and avoid "
-        "jargon such as fade, risk-on, confluence, or conviction. Do not change the numeric score, "
-        "invent data, or give personalized financial advice. Return a concise review with exactly three "
-        "headings: Thesis, Strongest failure case, Missing evidence. Explicitly flag correlated signals.\n\n"
+        "You summarize a completed boundary observation for a market research tool. Use clear language and avoid "
+        "trading recommendations. Do not invent data, probabilities, causes, or predictive claims. Return a concise "
+        "summary with exactly three headings: Observed behavior, Alternative explanation, Missing evidence. "
+        "Explicitly flag correlated measurements.\n\n"
         + json.dumps(payload, default=str)
     )
 
