@@ -32,6 +32,11 @@ def independent_timeframe_zones(frames: dict[str, pd.DataFrame]) -> list[dict[st
                 "Timeframes": interval, "Primary timeframe": interval,
                 "Directions": proposal["channel_direction"], "Agreement": 1,
                 "Candidates": 1, "Strength": round(float(proposal["fit_score"]), 1),
+                "Channel": {key: proposal[key] for key in (
+                    "lane_position", "anchor1_time", "anchor1_price", "anchor2_time", "anchor2_price",
+                    "opposite_offset", "touches", "fit_score", "channel_direction", "detected_position",
+                    "reaction_found", "distance_atr", "rank_score",
+                )},
             })
     for zone in raw:
         center = (zone["Zone low"] + zone["Zone high"]) / 2

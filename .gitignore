@@ -19,12 +19,21 @@ htmlcov/
 .collector-service.pid
 .collector-service.lock
 .collector-heartbeat.json
+.telegram-alert-status.json
 .collector-heartbeat.json.tmp
 .collector-paused
 .collector-scan-now
 .backfill.pid
 .backfill-status.json
 *.log
+*.db
+*.db-*
+*.sqlite
+*.sqlite3
+*.parquet
+*.pkl
+*.pem
+*.key
 # Local research history can contain private strategy context. Keep all generated data out of Git.
 data/**
 !data/.gitkeep

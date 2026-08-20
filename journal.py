@@ -129,6 +129,90 @@ def init_db() -> None:
                 summary_json TEXT NOT NULL,
                 FOREIGN KEY (event_id) REFERENCES passive_events(id)
             );
+            CREATE TABLE IF NOT EXISTS simulated_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                event_id INTEGER NOT NULL,
+                opened_at TEXT NOT NULL,
+                closed_at TEXT,
+                ticker TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                boundary TEXT NOT NULL,
+                bias TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                stop_price REAL NOT NULL,
+                target_price REAL NOT NULL,
+                trade_value REAL NOT NULL,
+                rr_ratio REAL NOT NULL,
+                projection REAL,
+                comparable_events INTEGER NOT NULL,
+                research_tier TEXT NOT NULL,
+                setup_score REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                exit_price REAL,
+                pnl REAL,
+                r_multiple REAL,
+                result TEXT,
+                UNIQUE(event_id, opened_at)
+            );
+            CREATE TABLE IF NOT EXISTS telegram_alert_rules (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                rule_json TEXT NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS telegram_alert_deliveries (
+                rule_id INTEGER NOT NULL,
+                event_id INTEGER NOT NULL,
+                sent_at TEXT NOT NULL,
+                PRIMARY KEY (rule_id,event_id),
+                FOREIGN KEY (rule_id) REFERENCES telegram_alert_rules(id) ON DELETE CASCADE
+            );
+            CREATE TABLE IF NOT EXISTS validation_cases (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fingerprint TEXT NOT NULL UNIQUE,
+                passive_event_id INTEGER,
+                case_type TEXT NOT NULL,
+                ticker TEXT NOT NULL,
+                timeframe TEXT NOT NULL,
+                boundary TEXT NOT NULL,
+                entry_variant TEXT NOT NULL,
+                started_at TEXT NOT NULL,
+                entry_time TEXT,
+                entry_price REAL,
+                reference_atr REAL NOT NULL,
+                stop_atr REAL NOT NULL DEFAULT 0.5,
+                rr_ratio REAL NOT NULL DEFAULT 1.0,
+                stop_price REAL,
+                target_price REAL,
+                status TEXT NOT NULL DEFAULT 'pending_entry',
+                result TEXT,
+                resolved_at TEXT,
+                gross_r REAL,
+                fee_r REAL,
+                net_r REAL,
+                ambiguous INTEGER NOT NULL DEFAULT 0,
+                overlap_excluded INTEGER NOT NULL DEFAULT 0,
+                exclusion_reason TEXT,
+                channel_json TEXT,
+                regime_json TEXT NOT NULL DEFAULT '{}',
+                source TEXT NOT NULL DEFAULT 'live',
+                FOREIGN KEY (passive_event_id) REFERENCES passive_events(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_validation_open
+                ON validation_cases(ticker, timeframe, status);
+            CREATE INDEX IF NOT EXISTS idx_validation_setup
+                ON validation_cases(case_type, timeframe, boundary, entry_variant, result);
+            CREATE TABLE IF NOT EXISTS saved_strategy_studies (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                rule_json TEXT NOT NULL,
+                last_updated TEXT,
+                result_json TEXT NOT NULL DEFAULT '{}',
+                enabled INTEGER NOT NULL DEFAULT 1
+            );
             """
         )
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(setups)").fetchall()}
@@ -152,7 +236,7 @@ def init_db() -> None:
         passive_existing = {row["name"] for row in conn.execute("PRAGMA table_info(passive_events)").fetchall()}
         for column, kind in {
             "asset_class": "TEXT", "liquidity_group": "TEXT", "volume_percentile": "REAL",
-            "nearby_timeframes": "TEXT", "nearby_directions": "TEXT",
+            "nearby_timeframes": "TEXT", "nearby_directions": "TEXT", "channel_json": "TEXT",
         }.items():
             if column not in passive_existing:
                 conn.execute(f"ALTER TABLE passive_events ADD COLUMN {column} {kind}")
@@ -208,18 +292,22 @@ def record_passive_event(ticker: str, zone: dict[str, Any], price: float, atr: f
                 """INSERT INTO passive_events
                    (fingerprint,ticker,started_at,last_seen,zone_side,zone_low,zone_high,zone_center,
                     reference_atr,agreement,timeframes,directions,status,source,asset_class,
-                    liquidity_group,volume_percentile,nearby_timeframes,nearby_directions)
-                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
+                    liquidity_group,volume_percentile,nearby_timeframes,nearby_directions,channel_json)
+                   VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)""",
                 (fingerprint, ticker.upper(), now.isoformat(), now.isoformat(), side,
                  float(zone["Zone low"]), float(zone["Zone high"]), center, float(atr),
                  int(zone["Agreement"]), str(zone["Timeframes"]), str(zone["Directions"]), "active", source,
                  extras.get("asset_class"), extras.get("liquidity_group"), extras.get("volume_percentile"),
-                 zone.get("Nearby timeframes", ""), zone.get("Nearby directions", "")),
+                 zone.get("Nearby timeframes", ""), zone.get("Nearby directions", ""),
+                 json.dumps(zone.get("Channel")) if zone.get("Channel") else None),
             )
             event_id = int(cursor.lastrowid)
         else:
             event_id = int(existing["id"])
-            conn.execute("UPDATE passive_events SET last_seen=? WHERE id=?", (now.isoformat(), event_id))
+            conn.execute(
+                "UPDATE passive_events SET last_seen=?, channel_json=COALESCE(?,channel_json) WHERE id=?",
+                (now.isoformat(), json.dumps(zone.get("Channel")) if zone.get("Channel") else None, event_id),
+            )
         minute = now.replace(second=0, microsecond=0).isoformat()
         distance = 0.0 if float(zone["Zone low"]) <= price <= float(zone["Zone high"]) else min(
             abs(price - float(zone["Zone low"])), abs(price - float(zone["Zone high"]))
@@ -267,6 +355,17 @@ def observe_active_events(ticker: str, price: float, extras: dict[str, Any]) -> 
             )
             written += 1
     return written
+
+
+def active_event_timeframes(ticker: str) -> set[str]:
+    """Return only timeframes that currently need outcome monitoring."""
+    init_db()
+    with _connect() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT timeframes FROM passive_events WHERE ticker=? AND status='active'",
+            (ticker.upper(),),
+        ).fetchall()
+    return {str(row["timeframes"]).split(",")[0].strip() for row in rows}
 
 
 def update_passive_outcomes(ticker: str, candles: pd.DataFrame,
@@ -330,24 +429,66 @@ def passive_events_frame(limit: int = 1000) -> pd.DataFrame:
 
 
 def current_boundary_events(max_distance_atr: float = .75, freshness_minutes: int = 45) -> pd.DataFrame:
-    """Latest observations for active events that are still near their boundary."""
-    cutoff = (datetime.now(timezone.utc) - pd.Timedelta(minutes=freshness_minutes)).isoformat()
+    """Active opportunities whose channel was freshly redetected and remains nearby.
+
+    ``last_seen`` is refreshed only when the current scan redetects a matching
+    moving channel. Observations alone must not resurrect an old diagonal line
+    merely because price revisits its formerly stored price zone.
+    """
+    now = datetime.now(timezone.utc)
+    cutoff = (now - pd.Timedelta(minutes=freshness_minutes)).isoformat()
+    short_cutoff = (now - pd.Timedelta(minutes=min(freshness_minutes, 12))).isoformat()
     with _connect() as conn:
         return pd.read_sql_query(
             """SELECT e.id event_id, e.ticker, e.zone_side, e.zone_low, e.zone_high,
                       e.zone_center, e.reference_atr, e.timeframes, e.directions,
-                      e.asset_class, e.liquidity_group, e.volume_percentile,
+                      e.asset_class, e.liquidity_group, e.volume_percentile, e.channel_json,
                       o.captured_at, o.price, o.distance_atr, o.phase,
                       o.open_interest_change_pct, o.cvd_share, o.book_imbalance, o.spread_bps
                FROM passive_events e
                JOIN passive_event_observations o ON o.event_id=e.id
-               WHERE e.status='active' AND o.captured_at=(
+               WHERE e.status='active'
+                 AND e.last_seen>=CASE WHEN e.timeframes='15m' THEN ? ELSE ? END
+                 AND o.captured_at=(
                    SELECT MAX(latest.captured_at) FROM passive_event_observations latest
                    WHERE latest.event_id=e.id
                ) AND o.captured_at>=? AND o.distance_atr<=?
                ORDER BY o.distance_atr ASC""",
-            conn, params=(cutoff, max_distance_atr),
+            conn, params=(short_cutoff, cutoff, cutoff, max_distance_atr),
         )
+
+
+def passive_event_details(event_id: int) -> dict[str, Any] | None:
+    """Load the exact market, timeframe, and saved channel for an opportunity link."""
+    with _connect() as conn:
+        row = conn.execute(
+            """SELECT e.id, e.ticker, e.timeframes, e.channel_json, e.zone_side, e.directions,
+                      e.asset_class, e.liquidity_group, o.captured_at, o.distance_atr,
+                      o.cvd_share, o.open_interest_change_pct, o.book_imbalance, o.spread_bps
+               FROM passive_events e
+               LEFT JOIN passive_event_observations o ON o.event_id=e.id AND o.captured_at=(
+                   SELECT MAX(captured_at) FROM passive_event_observations WHERE event_id=e.id
+               )
+               WHERE e.id=?""",
+            (int(event_id),),
+        ).fetchone()
+    if not row:
+        return None
+    channel = None
+    try:
+        channel = json.loads(row["channel_json"]) if row["channel_json"] else None
+    except (json.JSONDecodeError, TypeError):
+        pass
+    return {
+        "event_id": int(row["id"]), "ticker": str(row["ticker"]),
+        "interval": str(row["timeframes"]).split(",")[0].strip(), "proposal": channel,
+        "side": row["zone_side"], "direction": row["directions"],
+        "asset_class": row["asset_class"], "liquidity_group": row["liquidity_group"],
+        "captured_at": row["captured_at"], "distance_atr": row["distance_atr"],
+        "current_features": {key: row[key] for key in (
+            "cvd_share", "open_interest_change_pct", "book_imbalance", "spread_bps"
+        )},
+    }
 
 
 def passive_research_dataset(limit: int = 10000) -> pd.DataFrame:
@@ -357,7 +498,7 @@ def passive_research_dataset(limit: int = 10000) -> pd.DataFrame:
                       e.zone_center,
                       e.reference_atr, e.agreement, e.timeframes, e.directions, e.status, e.outcome,
                       e.outcome_at, e.source, e.asset_class, e.liquidity_group, e.volume_percentile,
-                      e.nearby_timeframes, e.nearby_directions,
+                      e.nearby_timeframes, e.nearby_directions, e.channel_json,
                       o.captured_at, o.price, o.distance_atr, o.phase,
                       o.funding_rate, o.open_interest, o.open_interest_change_pct, o.cvd_share,
                       o.book_imbalance, o.spread_bps, o.oracle_basis_bps
@@ -420,7 +561,7 @@ def compact_passive_observations(raw_days: int = 30) -> dict[str, int]:
                 """SELECT e.id event_id, e.ticker, e.started_at, e.zone_side, e.zone_low, e.zone_high,
                           e.zone_center, e.reference_atr, e.agreement, e.timeframes, e.directions,
                           e.status, e.outcome, e.outcome_at, e.source, e.asset_class, e.liquidity_group,
-                          e.volume_percentile, e.nearby_timeframes, e.nearby_directions,
+                          e.volume_percentile, e.nearby_timeframes, e.nearby_directions, e.channel_json,
                           o.captured_at, o.price, o.distance_atr, o.phase, o.funding_rate,
                           o.open_interest, o.open_interest_change_pct, o.cvd_share,
                           o.book_imbalance, o.spread_bps, o.oracle_basis_bps

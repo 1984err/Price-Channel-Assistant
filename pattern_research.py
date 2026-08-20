@@ -2,7 +2,6 @@ from __future__ import annotations
 
 from itertools import combinations
 
-import numpy as np
 import pandas as pd
 
 
@@ -17,7 +16,7 @@ OUTCOME_LABELS = {
 def evidence_label(sample: int, dominant_share: float) -> str:
     if sample < 10:
         return "Too little data"
-    if dominant_share < 0.45:
+    if dominant_share < .45:
         return "Unreliable"
     if sample < 30:
         return "Early"
@@ -48,12 +47,13 @@ def summarize_events(events: pd.DataFrame) -> dict:
 
 
 def _timeframe(value: object) -> str:
-    text = str(value or "Unknown")
-    return text.split(",")[0].strip()
+    return str(value or "Unknown").split(",")[0].strip()
 
 
-def developing_patterns(events: pd.DataFrame, minimum_sample: int = 10, limit: int = 12) -> list[dict]:
-    """Rank transparent condition groups; no model or optimized trade rules are used."""
+def developing_patterns(events: pd.DataFrame, minimum_sample: int = 30, minimum_markets: int = 5,
+                         minimum_lift: float = .10, minimum_validation: int = 10,
+                         confirmed_only: bool = True, limit: int = 12) -> list[dict]:
+    """Find broad research leads and test them on the later 30% of each data source."""
     if events.empty:
         return []
     frame = events.copy()
@@ -62,21 +62,87 @@ def developing_patterns(events: pd.DataFrame, minimum_sample: int = 10, limit: i
         return []
     frame["timeframe"] = frame.timeframes.map(_timeframe)
     dimensions = [column for column in ("timeframe", "zone_side", "asset_class", "liquidity_group") if column in frame]
-    overall = frame.outcome.value_counts(normalize=True).to_dict()
     patterns: list[dict] = []
-    for size in (2, 3):
-        for keys in combinations(dimensions, size):
-            for values, group in frame.groupby(list(keys), dropna=False):
-                if len(group) < minimum_sample:
-                    continue
-                values = values if isinstance(values, tuple) else (values,)
-                summary = summarize_events(group)
-                raw_dominant = group.outcome.value_counts().index[0]
-                lift = summary["dominant_share"] - float(overall.get(raw_dominant, 0))
-                conditions = {key: str(value) for key, value in zip(keys, values) if pd.notna(value)}
-                patterns.append({**summary, "conditions": conditions, "lift": lift})
-    patterns.sort(key=lambda item: (item["sample"] ** 0.5) * abs(item["lift"]), reverse=True)
-    return patterns[:limit]
+    sources = frame.source.dropna().unique() if "source" in frame else ["all"]
+
+    for source in sources:
+        source_frame = frame[frame.source.eq(source)].copy() if "source" in frame else frame.copy()
+        time_column = next((column for column in ("outcome_at", "started_at") if column in source_frame), None)
+        if time_column:
+            source_frame["_research_time"] = pd.to_datetime(source_frame[time_column], utc=True, errors="coerce")
+            source_frame = source_frame.sort_values("_research_time", na_position="first")
+        source_frame["_validation"] = False
+        validation_start = int(len(source_frame) * .70)
+        source_frame.iloc[validation_start:, source_frame.columns.get_loc("_validation")] = True
+        training_all = source_frame[~source_frame._validation]
+        validation_all = source_frame[source_frame._validation]
+
+        for size in (1, 2, 3):
+            for keys in combinations(dimensions, size):
+                for values, group in source_frame.groupby(list(keys), dropna=True):
+                    values = values if isinstance(values, tuple) else (values,)
+                    markets = int(group.ticker.nunique()) if "ticker" in group else 0
+                    if len(group) < minimum_sample or markets < minimum_markets:
+                        continue
+                    training = group[~group._validation]
+                    validation = group[group._validation]
+                    if len(training) < max(15, minimum_sample // 2):
+                        continue
+                    raw_dominant = str(training.outcome.value_counts().index[0])
+                    training_share = float(training.outcome.eq(raw_dominant).mean())
+                    training_baseline = float(training_all.outcome.eq(raw_dominant).mean())
+                    validation_share = float(validation.outcome.eq(raw_dominant).mean()) if len(validation) else 0.0
+                    validation_baseline = float(validation_all.outcome.eq(raw_dominant).mean()) if len(validation_all) else 0.0
+                    training_lift = training_share - training_baseline
+                    validation_lift = validation_share - validation_baseline
+                    validation_dominant = str(validation.outcome.value_counts().index[0]) if len(validation) else None
+                    confirmed = bool(
+                        len(validation) >= minimum_validation
+                        and validation_dominant == raw_dominant
+                        and training_lift >= minimum_lift
+                        and validation_lift >= .05
+                    )
+                    if confirmed_only and not confirmed:
+                        continue
+                    summary = summarize_events(group)
+                    conditions = {key: str(value) for key, value in zip(keys, values)}
+                    conditions["data_source"] = "Live metrics" if source == "live" else "Price backfill"
+                    patterns.append({
+                        **summary, "conditions": conditions, "lift": training_lift,
+                        "validation_lift": validation_lift, "validation_share": validation_share,
+                        "validation_sample": int(len(validation)), "markets": markets,
+                        "confirmed": confirmed,
+                        "evidence": "Repeated in later sample" if confirmed else "Not confirmed",
+                        "_event_ids": set(group.index),
+                    })
+    patterns.sort(key=lambda item: (
+        item["confirmed"], item["validation_sample"] ** .5 * max(item["validation_lift"], 0)
+    ), reverse=True)
+    # Nested conditions often describe nearly the same observations. Keep the
+    # simplest version so one finding is not presented as several discoveries.
+    collapsed: list[dict] = []
+    for candidate in sorted(patterns, key=lambda item: (len(item["conditions"]), -item["validation_sample"])):
+        duplicate = False
+        for kept in collapsed:
+            intersection = len(candidate["_event_ids"] & kept["_event_ids"])
+            union = len(candidate["_event_ids"] | kept["_event_ids"])
+            if (
+                candidate["dominant"] == kept["dominant"]
+                and candidate["conditions"].get("data_source") == kept["conditions"].get("data_source")
+                and union and intersection / union >= .85
+                and abs(candidate["validation_share"] - kept["validation_share"]) <= .03
+            ):
+                duplicate = True
+                break
+        if not duplicate:
+            collapsed.append(candidate)
+    collapsed.sort(key=lambda item: (
+        item["confirmed"], item["validation_sample"] ** .5 * max(item["validation_lift"], 0)
+    ), reverse=True)
+    output = collapsed[:limit]
+    for item in output:
+        item.pop("_event_ids", None)
+    return output
 
 
 def outcome_table(events: pd.DataFrame) -> pd.DataFrame:

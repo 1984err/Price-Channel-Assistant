@@ -6,37 +6,52 @@ It is research software, not an execution bot. It does not connect a wallet, pla
 
 ## Current design
 
-The Streamlit dashboard has three pages:
+The dashboard is research-first. Its normal workflow is **detect events → measure outcomes → challenge patterns on later data → promote only durable setups**. It does not require loading a chart or manually requesting generic analysis.
 
-### Channel Assistant
+### Strategy Report
 
-1. Choose a Hyperliquid market and timeframe.
-2. Select **Find channels**.
-3. Choose the detected channel that best matches the structure being studied.
-4. Select **Analyze reaction**.
-5. Review the observed boundary behavior and provisional rejection, breakthrough, and unresolved estimates.
+The home page is written as an executive trading report. It answers whether the thesis has evidence of edge, shows each actual setup with its win rate and average result, separates promising and failing ideas, reports whether trades are available now, and tracks strategies saved by the user. Technical validation details are collapsed by default.
 
-Guidance comes from completed comparable events. The system prefers exact-asset evidence, then asset class plus liquidity group, then the broader qualified universe. If the sample is inadequate, the app reports insufficient evidence instead of inventing a percentage.
+Controlled tests freeze the diagonal channel before the outcome is known. They evaluate both immediate entry and confirmed rejection-close entry, use candle-by-candle first-hit order, mark a candle that touches both stop and target as ambiguous, and deduct an estimated round-trip cost. Overlapping events for the same market, timeframe, and entry rule are excluded. The collector also records ordinary moments away from a boundary so channel contacts can be compared with a placebo baseline. `VALIDATION_ROUND_TRIP_BPS` sets the estimated all-in cost and defaults to 9 bps.
 
-### Boundary Opportunities
+### Trade Watchlist
 
-This page lists recently scanned markets currently within 0.75 ATR of a detected boundary. It shows:
+This page lists recently scanned markets currently within 0.75 ATR of a detected boundary. A saved diagonal channel must be redetected by the collector before it remains eligible; a price revisit cannot resurrect an obsolete line. Fifteen-minute opportunities use a tighter freshness window than slower timeframes. It shows:
 
 - Asset and timeframe
 - Upper or lower boundary
 - Current distance in ATR
 - Rejection, bounce, breakout, breakdown, or unresolved bias
 - Historical projection percentage
-- Comparable-event count and evidence maturity
+- Research tier and later-sample validation status
+- Cross-timeframe context and each timeframe's separate research horizon
 - Last observation time
 
-Results can be filtered and sorted by timeframe, boundary, distance, projection, evidence, or asset. Selecting a row carries its market and timeframe into Channel Assistant. This page reads the existing event database; it does not create a second dataset.
+Results can be filtered and sorted by timeframe, boundary, distance, projection, evidence, or asset. Opposing channels detected on the same asset and timeframe are collapsed into one conflict row with directional guidance withheld. Selecting **Inspect** opens the saved event metadata without loading market data automatically.
 
-### Pattern Research
+Filters are placed inside an **Apply filters** form, so several choices can be changed without repeatedly reloading the page.
 
-This page summarizes repeated behavior across completed channel contacts. It shows outcome rates and developing condition groups with sample size, evidence maturity, ATR-normalized movement, and resolution time.
+### Strategy Lab
 
-Filters narrow the research by timeframe, boundary, asset class, liquidity group, market, and live versus backfilled source. Pattern cards are recalculated from current evidence and limited to the strongest results; they do not accumulate as permanent UI objects.
+This page tests historical return-into-channel setups rather than opening live paper trades. Its controls are submitted together with **Run this study**, preventing a full recalculation after every dropdown change. It reports decided trades, win rate, average result, simulated P&L, drawdown, asset results and a chronological 70/30 comparison.
+
+**Find the best setup from these filters** is the automatic trade finder. It respects the timeframe, boundary and optional market filters currently selected. Candidate rules are discovered using only the first 70% of matching trades; the untouched later 30% is then displayed separately. Automatic searching currently uses fixed profit targets because older opposite-boundary paths are incomplete.
+
+**Save setup to Strategy Report** freezes the exact filters and adds the strategy to the home report. The collector updates saved strategies hourly as new completed events become available; it never silently changes their definitions.
+
+The automatic finder searches single and paired conditions, collapses near-identical nested results, and keeps discovery data separate from later validation data. Events without sufficient path evidence are excluded. If both stop and target were reached but compacted observations cannot establish which came first, the result is labeled ambiguous and excluded rather than guessed.
+
+Discovered fixed-ATR patterns show their full timeframe, boundary, stop, target and filters and can be applied to the simulator with **Use this setup**. The simulator also exposes an opposite-channel-boundary target for constructing structural alerts, but older event paths often ended after the initial reaction and cannot yet validate a full channel crossing. That mode is visibly marked incomplete and is excluded from automated pattern ranking until extended paths exist.
+
+Use **Create Telegram alert from this setup** to preserve the selected timeframe, boundary, asset, asset class, channel direction, liquidity, CVD and OI filters. Bot creation remains outside the app through Telegram's @BotFather. After pressing Start and messaging the bot once, paste its HTTP API token and select **Connect bot and find chat**; the app verifies the bot and discovers the chat ID automatically. Credentials are stored only in the local gitignored `.env`. Saved alerts can be renamed, paused or deleted. The collector sends at most one message per alert rule and boundary event, and Telegram failures do not interrupt research collection.
+
+Boundary Simulator alerts always require the current fade bias tested by the setup: upper-boundary alerts require rejection and lower-boundary alerts require bounce. Breakout- or breakdown-biased opportunities cannot trigger these alerts.
+
+Each alert includes the current scanned price, projected boundary-center reference entry, ATR, stop and target. Fixed-target rules use the saved ATR stop and reward/risk ratio. Structural rules target the projected opposite moving boundary. These are research reference levels, not guaranteed execution prices.
+
+### Optional event detail
+
+Charts are optional verification only. The inspector loads a saved frozen channel on demand and identifies the latest completed API candle. Hyperliquid's trading screen includes the live forming candle and can therefore show a different latest price or apparent contact. Automatically detected anchors may also differ from a user's manually drawn channel; neither visual is used as the source of the statistical result.
 
 ## Background research
 
@@ -74,15 +89,17 @@ stop_dashboard.cmd
 
 ## Research controls
 
-The Channel Assistant sidebar contains the normal controls:
+The Strategy Report sidebar contains the normal controls:
 
 - **Start / Stop** controls the independent collector.
-- **Scan markets now** requests another full-universe scan.
-- **Refresh status** only reloads the displayed state; it does not trigger a scan.
-- **Run historical backfill** builds a price-only baseline in the background and safely skips duplicates.
+- **Check markets now** requests another full-universe scan.
+- **Refresh** only reloads the displayed state; it does not trigger a scan.
+- **Add historical data** builds a price-only baseline in the background and safely skips duplicates.
 - **Start automatically when I sign in** creates a user-level Windows Startup entry without requiring administrator access.
 
 The collector survives browser and dashboard closure. Its supervisor restarts the collector after a crash and prevents duplicate instances.
+
+Hyperliquid requests are weight-paced to use roughly half of the documented IP allowance, leaving headroom for the trading interface. Shared market context is cached per DEX, market discovery is reused instead of repeated, slower outcome history is requested only while a 4-hour or daily event needs monitoring, and `429` responses honor Hyperliquid's retry delay. The app and browser still share the same public-IP allowance, so no client can guarantee that another program on the connection will never exhaust it.
 
 The command-line alternatives are:
 
@@ -150,6 +167,7 @@ The repository ignores:
 - Research exports and screenshots
 - Collector heartbeats, locks, status, PID, and port files
 - Logs and editor settings
+- Private-key files and serialized local datasets
 
 Before pushing:
 
@@ -168,4 +186,4 @@ Do not use `git add -f` on ignored credentials or research data. If a credential
 - Public order books can be spoofed and do not reconstruct historical depth.
 - Free historical data cannot recreate old CVD, order-book, or spread conditions.
 - Results require adequate samples, walk-forward testing, and holdout validation before any claim of edge.
-- Fees, slippage, execution quality, and live risk management are not simulated.
+- Controlled validation deducts a configurable fee/slippage estimate, but it cannot reproduce every user's execution quality or live risk management.

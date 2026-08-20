@@ -19,7 +19,7 @@ def compact_pattern_dataset(observations: pd.DataFrame) -> pd.DataFrame:
         "zone_center", "reference_atr", "agreement",
         "timeframes", "directions", "status", "outcome", "outcome_at", "source",
         "asset_class", "liquidity_group", "volume_percentile",
-        "nearby_timeframes", "nearby_directions",
+        "nearby_timeframes", "nearby_directions", "channel_json",
     )
     for _, event in observations.sort_values("captured_at").groupby("event_id"):
         first = event.iloc[0]

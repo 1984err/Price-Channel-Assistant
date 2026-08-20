@@ -2,7 +2,7 @@
 
 ## Secrets
 
-Store API keys only in the local `.env` file. Never commit `.env`, Streamlit secrets, wallet seeds, private keys, database files, screenshots, or exported research records.
+Store API keys only in the local `.env` file. Never commit `.env`, Streamlit secrets, wallet seeds, private keys, database files or sidecars, serialized datasets, screenshots, or exported research records. These local artifacts are covered by `.gitignore`; do not bypass it with `git add -f`.
 
 If a secret is committed, removing the file in a later commit is insufficient. Revoke or rotate the exposed credential immediately and remove it from Git history before publishing.
 

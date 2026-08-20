@@ -4,6 +4,7 @@ from dataclasses import dataclass, field
 from typing import Any
 from datetime import datetime, timezone
 import time
+import threading
 from zoneinfo import ZoneInfo
 
 import pandas as pd
@@ -13,6 +14,20 @@ from taxonomy import enrich_catalog
 
 UA = {"User-Agent": "ChannelEdge/0.1 research-tool"}
 HYPERLIQUID_INFO = "https://api.hyperliquid.xyz/info"
+_SESSION = requests.Session()
+_RATE_LOCK = threading.Lock()
+_NEXT_HL_REQUEST_AT = 0.0
+_HL_WEIGHT_PER_SECOND = 10.0  # ~600 weight/minute, leaving half the IP allowance for trading.
+_CONTEXT_CACHE: dict[str, tuple[float, dict[str, Any], list[dict[str, Any]]]] = {}
+_CONTEXT_CACHE_SECONDS = 240.0
+
+
+def normalize_hyperliquid_symbol(symbol: str) -> str:
+    symbol = symbol.strip()
+    if ":" not in symbol:
+        return symbol
+    dex, asset = symbol.split(":", 1)
+    return f"{dex.lower()}:{asset}"
 
 
 @dataclass
@@ -23,16 +38,76 @@ class MarketSnapshot:
     warnings: list[str] = field(default_factory=list)
 
 
+def _retry_delay(response: requests.Response | None, attempt: int) -> float:
+    if response is not None:
+        retry_after = response.headers.get("Retry-After")
+        if retry_after:
+            try:
+                return max(float(retry_after), 1.0)
+            except ValueError:
+                pass
+    return 1.0 * (2 ** attempt)
+
+
+def _hyperliquid_weight(payload: dict) -> float:
+    request_type = payload.get("type")
+    if request_type == "l2Book":
+        return 2.0
+    if request_type == "candleSnapshot":
+        req = payload.get("req", {})
+        width = max(int(req.get("endTime", 0)) - int(req.get("startTime", 0)), 0)
+        interval = str(req.get("interval", "15m"))
+        interval_ms = {"15m": 900_000, "1h": 3_600_000, "4h": 14_400_000,
+                       "8h": 28_800_000, "1d": 86_400_000, "1w": 604_800_000}.get(interval, 900_000)
+        expected_items = min(max(width // interval_ms, 1), 5000)
+        return 20.0 + expected_items // 60
+    if request_type == "recentTrades":
+        return 30.0
+    return 20.0
+
+
+def _pace_hyperliquid(weight: float) -> None:
+    global _NEXT_HL_REQUEST_AT
+    with _RATE_LOCK:
+        now = time.monotonic()
+        if _NEXT_HL_REQUEST_AT > now:
+            time.sleep(_NEXT_HL_REQUEST_AT - now)
+            now = time.monotonic()
+        _NEXT_HL_REQUEST_AT = now + weight / _HL_WEIGHT_PER_SECOND
+
+
 def _get(url: str, params: dict | None = None) -> Any:
-    response = requests.get(url, params=params, headers=UA, timeout=12)
-    response.raise_for_status()
-    return response.json()
+    for attempt in range(3):
+        try:
+            response = _SESSION.get(url, params=params, headers=UA, timeout=12)
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+            time.sleep(_retry_delay(None, attempt))
+            continue
+        if response.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
+            response.raise_for_status()
+            return response.json()
+        time.sleep(_retry_delay(response, attempt))
+    raise RuntimeError("Market data request failed after retries.")
 
 
 def _post(url: str, payload: dict) -> Any:
-    response = requests.post(url, json=payload, headers=UA, timeout=15)
-    response.raise_for_status()
-    return response.json()
+    for attempt in range(3):
+        if url == HYPERLIQUID_INFO:
+            _pace_hyperliquid(_hyperliquid_weight(payload))
+        try:
+            response = _SESSION.post(url, json=payload, headers=UA, timeout=15)
+        except requests.RequestException:
+            if attempt == 2:
+                raise
+            time.sleep(_retry_delay(None, attempt))
+            continue
+        if response.status_code not in {429, 500, 502, 503, 504} or attempt == 2:
+            response.raise_for_status()
+            return response.json()
+        time.sleep(_retry_delay(response, attempt))
+    raise RuntimeError("Market data request failed after retries.")
 
 
 def list_hyperliquid_markets() -> list[dict[str, Any]]:
@@ -58,8 +133,14 @@ def list_hyperliquid_markets() -> list[dict[str, Any]]:
 
 
 def _hyperliquid_context(symbol: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    symbol = normalize_hyperliquid_symbol(symbol)
     dex = symbol.split(":", 1)[0] if ":" in symbol else ""
-    meta, contexts = _post(HYPERLIQUID_INFO, {"type": "metaAndAssetCtxs", "dex": dex})
+    cached = _CONTEXT_CACHE.get(dex)
+    if cached and time.monotonic() - cached[0] < _CONTEXT_CACHE_SECONDS:
+        _, meta, contexts = cached
+    else:
+        meta, contexts = _post(HYPERLIQUID_INFO, {"type": "metaAndAssetCtxs", "dex": dex})
+        _CONTEXT_CACHE[dex] = (time.monotonic(), meta, contexts)
     for asset, context in zip(meta["universe"], contexts):
         if asset["name"] == symbol:
             return asset, context
@@ -71,7 +152,7 @@ HL_INTERVAL = {"15m": "15m", "1h": "1h", "4h": "4h", "8h": "8h", "1d": "1d", "1w
 
 
 def fetch_hyperliquid_candles(symbol: str, interval: str, limit: int = 1200) -> pd.DataFrame:
-    symbol = symbol.strip()
+    symbol = normalize_hyperliquid_symbol(symbol)
     now_ms = int(time.time() * 1000)
     width = INTERVAL_MS[interval]
     raw = _post(HYPERLIQUID_INFO, {"type": "candleSnapshot", "req": {
@@ -89,17 +170,23 @@ def fetch_hyperliquid_candles(symbol: str, interval: str, limit: int = 1200) -> 
 
 
 def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSnapshot:
-    symbol = symbol.strip()
+    symbol = normalize_hyperliquid_symbol(symbol)
     candles = fetch_hyperliquid_candles(symbol, interval, limit)
 
-    asset, context = _hyperliquid_context(symbol)
+    warnings: list[str] = []
     extras: dict[str, Any] = {
         "venue": "Hyperliquid", "dex": symbol.split(":", 1)[0] if ":" in symbol else "main",
-        "mark_price": float(context["markPx"]), "oracle_price": float(context["oraclePx"]),
-        "oracle_basis_bps": (float(context["markPx"]) / float(context["oraclePx"]) - 1) * 10_000,
-        "funding_rate": float(context["funding"]), "open_interest": float(context["openInterest"]),
-        "day_notional_volume": float(context["dayNtlVlm"]), "max_leverage": asset.get("maxLeverage"),
     }
+    try:
+        asset, context = _hyperliquid_context(symbol)
+        extras.update({
+            "mark_price": float(context["markPx"]), "oracle_price": float(context["oraclePx"]),
+            "oracle_basis_bps": (float(context["markPx"]) / float(context["oraclePx"]) - 1) * 10_000,
+            "funding_rate": float(context["funding"]), "open_interest": float(context["openInterest"]),
+            "day_notional_volume": float(context["dayNtlVlm"]), "max_leverage": asset.get("maxLeverage"),
+        })
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        warnings.append("Hyperliquid market context was temporarily unavailable; price-only analysis was used.")
     latest_ny = pd.Timestamp(candles.iloc[-1]["time"]).tz_convert(ZoneInfo("America/New_York"))
     if ":" in symbol and symbol != "hyna:BTC":
         if latest_ny.weekday() >= 5:
@@ -110,7 +197,6 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
             extras["underlying_session"] = "overnight / underlying closed"
     else:
         extras["underlying_session"] = "24/7 crypto"
-    warnings: list[str] = []
     try:
         book = _post(HYPERLIQUID_INFO, {"type": "l2Book", "coin": symbol})
         bids, asks = book["levels"][0], book["levels"][1]
