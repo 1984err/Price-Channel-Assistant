@@ -5,3 +5,4 @@ plotly==6.9.0
 requests==2.34.2
 Pillow==12.3.0
 python-dotenv==1.2.2
+websockets==16.1.1

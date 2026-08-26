@@ -20,6 +20,8 @@ _NEXT_HL_REQUEST_AT = 0.0
 _HL_WEIGHT_PER_SECOND = 10.0  # ~600 weight/minute, leaving half the IP allowance for trading.
 _CONTEXT_CACHE: dict[str, tuple[float, dict[str, Any], list[dict[str, Any]]]] = {}
 _CONTEXT_CACHE_SECONDS = 240.0
+_BINANCE_BOUNDARY_CACHE: dict[str, tuple[float, dict[str, Any]]] = {}
+_BINANCE_BOUNDARY_CACHE_SECONDS = 15 * 60.0
 
 
 def normalize_hyperliquid_symbol(symbol: str) -> str:
@@ -201,10 +203,25 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
         book = _post(HYPERLIQUID_INFO, {"type": "l2Book", "coin": symbol})
         bids, asks = book["levels"][0], book["levels"][1]
         best_bid, best_ask = float(bids[0]["px"]), float(asks[0]["px"])
+        mid = (best_bid + best_ask) / 2
         bid_notional = sum(float(level["px"]) * float(level["sz"]) for level in bids[:10])
         ask_notional = sum(float(level["px"]) * float(level["sz"]) for level in asks[:10])
-        extras["spread_bps"] = (best_ask - best_bid) / ((best_ask + best_bid) / 2) * 10_000
+        extras["best_bid"] = best_bid
+        extras["best_ask"] = best_ask
+        extras["spread_bps"] = (best_ask - best_bid) / mid * 10_000
         extras["book_imbalance"] = (bid_notional - ask_notional) / max(bid_notional + ask_notional, 1e-12)
+        extras["best_bid_notional"] = best_bid * float(bids[0]["sz"])
+        extras["best_ask_notional"] = best_ask * float(asks[0]["sz"])
+        for band in (5, 10, 25):
+            bid_depth = sum(float(level["px"]) * float(level["sz"]) for level in bids
+                            if (mid - float(level["px"])) / mid * 10_000 <= band)
+            ask_depth = sum(float(level["px"]) * float(level["sz"]) for level in asks
+                            if (float(level["px"]) - mid) / mid * 10_000 <= band)
+            extras[f"bid_depth_{band}bps"] = bid_depth
+            extras[f"ask_depth_{band}bps"] = ask_depth
+            extras[f"depth_imbalance_{band}bps"] = (
+                (bid_depth - ask_depth) / max(bid_depth + ask_depth, 1e-12)
+            )
     except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
         warnings.append("Hyperliquid order-book context was unavailable.")
     try:
@@ -212,6 +229,7 @@ def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSn
         buys = sum(float(item["sz"]) * float(item["px"]) for item in trades if item.get("side") == "B")
         sells = sum(float(item["sz"]) * float(item["px"]) for item in trades if item.get("side") == "A")
         extras["recent_taker_buy_sell_ratio"] = buys / max(sells, 1e-12)
+        extras["recent_taker_imbalance"] = (buys - sells) / max(buys + sells, 1e-12)
         extras["recent_trade_notional"] = buys + sells
     except (requests.RequestException, KeyError, TypeError, ValueError):
         warnings.append("Hyperliquid recent-trade context was unavailable.")
@@ -223,6 +241,45 @@ def binance_symbol(ticker: str) -> str:
     if value.endswith("USD") and not value.endswith("USDT"):
         value += "T"
     return value
+
+
+def fetch_binance_boundary_context(ticker: str) -> dict[str, Any]:
+    """Low-frequency public cross-venue context, fetched only at a boundary event."""
+    if ":" in ticker:
+        return {}
+    symbol = binance_symbol(ticker)
+    if not symbol.endswith("USDT"):
+        symbol = f"{symbol}USDT"
+    cached = _BINANCE_BOUNDARY_CACHE.get(symbol)
+    if cached and time.monotonic() - cached[0] < _BINANCE_BOUNDARY_CACHE_SECONDS:
+        return dict(cached[1])
+    result: dict[str, Any] = {"binance_symbol": symbol}
+    try:
+        spot = _get("https://api.binance.com/api/v3/ticker/bookTicker", {"symbol": symbol})
+        bid, ask = float(spot["bidPrice"]), float(spot["askPrice"])
+        result.update({"binance_spot_mid": (bid + ask) / 2,
+                       "binance_spot_spread_bps": (ask - bid) / max((ask + bid) / 2, 1e-12) * 10_000})
+        klines = _get("https://api.binance.com/api/v3/klines", {"symbol": symbol, "interval": "15m", "limit": 5})
+        quote_volume = sum(float(row[7]) for row in klines[:-1])
+        taker_buy = sum(float(row[10]) for row in klines[:-1])
+        result["binance_spot_taker_buy_share"] = taker_buy / max(quote_volume, 1e-12)
+    except (requests.RequestException, KeyError, IndexError, TypeError, ValueError):
+        return {}
+    try:
+        premium = _get("https://fapi.binance.com/fapi/v1/premiumIndex", {"symbol": symbol})
+        open_interest = _get("https://fapi.binance.com/fapi/v1/openInterest", {"symbol": symbol})
+        mark = float(premium["markPrice"])
+        spot_mid = float(result["binance_spot_mid"])
+        result.update({
+            "binance_perp_mark": mark,
+            "binance_perp_basis_bps": (mark / max(spot_mid, 1e-12) - 1) * 10_000,
+            "binance_funding_rate": float(premium["lastFundingRate"]),
+            "binance_open_interest": float(open_interest["openInterest"]),
+        })
+    except (requests.RequestException, KeyError, TypeError, ValueError):
+        pass
+    _BINANCE_BOUNDARY_CACHE[symbol] = (time.monotonic(), dict(result))
+    return result
 
 
 def fetch_binance(ticker: str, interval: str, limit: int = 500) -> MarketSnapshot:

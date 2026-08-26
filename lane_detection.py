@@ -122,20 +122,20 @@ def _describe_candidate(frame: pd.DataFrame, proposal: dict) -> dict:
     }
 
 
-def propose_neutral_lanes(frame: pd.DataFrame, limit: int = 6) -> list[dict]:
+def propose_neutral_lanes(frame: pd.DataFrame, limit: int = 6, lookback: int = 240) -> list[dict]:
     """Return ranked channels without using a requested trade direction."""
     candidates: list[dict] = []
     for direction in ("rising", "falling", "flat"):
         for position in ("Top of lane", "Bottom of lane"):
             try:
-                proposal = propose_lane(frame, position, slope_filter=direction)
+                proposal = propose_lane(frame, position, lookback=lookback, slope_filter=direction)
                 candidates.append(_describe_candidate(frame, proposal))
             except ValueError:
                 continue
     if not candidates:
         for position in ("Top of lane", "Bottom of lane"):
             try:
-                candidates.append(_describe_candidate(frame, propose_lane(frame, position)))
+                candidates.append(_describe_candidate(frame, propose_lane(frame, position, lookback=lookback)))
             except ValueError:
                 continue
     if not candidates:

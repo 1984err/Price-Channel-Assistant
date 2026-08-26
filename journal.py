@@ -213,6 +213,124 @@ def init_db() -> None:
                 result_json TEXT NOT NULL DEFAULT '{}',
                 enabled INTEGER NOT NULL DEFAULT 1
             );
+            CREATE TABLE IF NOT EXISTS canonical_boundary_trades (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                passive_event_id INTEGER NOT NULL UNIQUE,
+                ticker TEXT NOT NULL,
+                asset_class TEXT,
+                timeframe TEXT NOT NULL,
+                boundary TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                signal_time TEXT NOT NULL,
+                evaluation_start TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                target_price REAL NOT NULL,
+                stop_price REAL NOT NULL,
+                target_return_pct REAL NOT NULL DEFAULT 2.0,
+                stop_return_pct REAL NOT NULL DEFAULT 1.0,
+                status TEXT NOT NULL DEFAULT 'open',
+                result TEXT,
+                resolved_at TEXT,
+                gross_r REAL,
+                gross_roi_pct REAL,
+                ambiguous INTEGER NOT NULL DEFAULT 0,
+                independent INTEGER NOT NULL DEFAULT 1,
+                exclusion_reason TEXT,
+                market_episode TEXT,
+                regime_json TEXT NOT NULL DEFAULT '{}',
+                source TEXT NOT NULL DEFAULT 'live',
+                FOREIGN KEY (passive_event_id) REFERENCES passive_events(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_canonical_open
+                ON canonical_boundary_trades(ticker,status,timeframe);
+            CREATE INDEX IF NOT EXISTS idx_canonical_research
+                ON canonical_boundary_trades(timeframe,asset_class,boundary,result,independent);
+            CREATE TABLE IF NOT EXISTS research_hypotheses (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                fingerprint TEXT NOT NULL UNIQUE,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                definition_json TEXT NOT NULL,
+                discovery_end TEXT NOT NULL,
+                discovery_json TEXT NOT NULL DEFAULT '{}',
+                forward_json TEXT NOT NULL DEFAULT '{}',
+                status TEXT NOT NULL DEFAULT 'collecting',
+                last_updated TEXT
+            );
+            CREATE TABLE IF NOT EXISTS strategy_definitions (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                strategy_key TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                name TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                active INTEGER NOT NULL DEFAULT 1,
+                config_json TEXT NOT NULL,
+                UNIQUE(strategy_key,version)
+            );
+            CREATE TABLE IF NOT EXISTS strategy_trials (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                strategy_id INTEGER NOT NULL,
+                passive_event_id INTEGER NOT NULL,
+                ticker TEXT NOT NULL,
+                asset_class TEXT,
+                timeframe TEXT NOT NULL,
+                boundary TEXT NOT NULL,
+                direction TEXT NOT NULL,
+                signal_time TEXT NOT NULL,
+                evaluation_start TEXT NOT NULL,
+                entry_price REAL NOT NULL,
+                target_price REAL NOT NULL,
+                stop_price REAL NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                result TEXT,
+                resolved_at TEXT,
+                gross_r REAL,
+                gross_roi_pct REAL,
+                ambiguous INTEGER NOT NULL DEFAULT 0,
+                independent INTEGER NOT NULL DEFAULT 1,
+                exclusion_reason TEXT,
+                market_episode TEXT,
+                regime_json TEXT NOT NULL DEFAULT '{}',
+                source TEXT NOT NULL DEFAULT 'live',
+                UNIQUE(strategy_id,passive_event_id),
+                FOREIGN KEY (strategy_id) REFERENCES strategy_definitions(id),
+                FOREIGN KEY (passive_event_id) REFERENCES passive_events(id)
+            );
+            CREATE INDEX IF NOT EXISTS idx_strategy_trials_open
+                ON strategy_trials(ticker,status,strategy_id);
+            CREATE INDEX IF NOT EXISTS idx_strategy_trials_research
+                ON strategy_trials(strategy_id,timeframe,asset_class,boundary,result,independent);
+            CREATE TABLE IF NOT EXISTS strategy_health_history (
+                strategy_id INTEGER NOT NULL,
+                cohort_key TEXT NOT NULL,
+                measured_date TEXT NOT NULL,
+                measured_at TEXT NOT NULL,
+                state TEXT NOT NULL,
+                stats_json TEXT NOT NULL,
+                reasons_json TEXT NOT NULL,
+                PRIMARY KEY (strategy_id,cohort_key,measured_date),
+                FOREIGN KEY (strategy_id) REFERENCES strategy_definitions(id)
+            );
+            CREATE TABLE IF NOT EXISTS strategy_health_notifications (
+                strategy_id INTEGER NOT NULL,
+                cohort_key TEXT NOT NULL,
+                last_state TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                PRIMARY KEY (strategy_id,cohort_key),
+                FOREIGN KEY (strategy_id) REFERENCES strategy_definitions(id)
+            );
+            CREATE TABLE IF NOT EXISTS strategy_ai_reviews (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                strategy_id INTEGER NOT NULL,
+                cohort_key TEXT NOT NULL,
+                reviewed_date TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                state TEXT NOT NULL,
+                evidence_json TEXT NOT NULL,
+                review_text TEXT NOT NULL,
+                UNIQUE(strategy_id,cohort_key,reviewed_date),
+                FOREIGN KEY (strategy_id) REFERENCES strategy_definitions(id)
+            );
             """
         )
         existing = {row["name"] for row in conn.execute("PRAGMA table_info(setups)").fetchall()}

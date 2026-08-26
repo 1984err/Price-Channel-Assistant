@@ -54,7 +54,7 @@ def estimate_guidance(dataset: pd.DataFrame, *, ticker: str, timeframe: str, sid
     elif len(same_class) >= 15:
         events, comparison_scope = same_class, "asset class"
     else:
-        comparison_scope = "all qualified markets"
+        comparison_scope = "all comparable markets"
 
     weights = np.ones(len(events), dtype=float)
     weights *= np.where(events.ticker.astype(str).str.upper() == ticker.upper(), 1.25, 1.0)

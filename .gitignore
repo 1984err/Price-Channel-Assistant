@@ -20,11 +20,15 @@ htmlcov/
 .collector-service.lock
 .collector-heartbeat.json
 .telegram-alert-status.json
+.secondary-research-status.json
 .collector-heartbeat.json.tmp
 .collector-paused
 .collector-scan-now
+.collector-study-version
+.collector-heartbeat.json.*.tmp
 .backfill.pid
 .backfill-status.json
+.enrichment-backfill-status.json
 *.log
 *.db
 *.db-*

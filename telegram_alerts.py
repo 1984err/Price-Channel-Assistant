@@ -207,7 +207,7 @@ def process_alerts(opportunities: pd.DataFrame) -> int:
                 token, chat_id,
             )
             with journal._connect() as conn:
-                conn.execute("INSERT OR IGNORE INTO telegram_alert_deliveries VALUES (?,?,?)",
+                conn.execute("INSERT OR IGNORE INTO telegram_alert_deliveries (rule_id,event_id,sent_at) VALUES (?,?,?)",
                              (int(rule_row.id), event_id, datetime.now(timezone.utc).isoformat()))
             sent += 1
     return sent
@@ -240,3 +240,43 @@ def process_all_current_alerts() -> int:
     except Exception as exc:
         write_delivery_status(error=str(exc))
         raise
+
+
+def process_health_transitions(token: str | None = None, chat_id: str | None = None) -> int:
+    """Notify once when a studied setup changes health; initial states are recorded silently."""
+    from strategy_health import all_health
+
+    report = all_health()
+    if report.empty:
+        return 0
+    sent = 0
+    for row in report.itertuples():
+        with journal._connect() as conn:
+            previous = conn.execute(
+                "SELECT last_state FROM strategy_health_notifications WHERE strategy_id=? AND cohort_key=?",
+                (int(row.strategy_id), row.cohort_key),
+            ).fetchone()
+            if previous is None:
+                conn.execute(
+                    "INSERT INTO strategy_health_notifications(strategy_id,cohort_key,last_state,updated_at) VALUES (?,?,?,?)",
+                    (int(row.strategy_id), row.cohort_key, row.state, datetime.now(timezone.utc).isoformat()),
+                )
+                continue
+        if str(previous["last_state"]) == row.state:
+            continue
+        recent = row.recent
+        rate = "unavailable" if recent.get("win_rate") is None else f"{recent['win_rate']:.1%}"
+        send_message(
+            f"Strategy health changed: {row.state}\n"
+            f"{row.timeframe} {row.asset_class} · {row.direction.lower()} at the {row.boundary.lower()} boundary\n"
+            f"Last {recent.get('trades', 0)} independent trades: {rate} wins · "
+            f"{recent.get('average_r', 0):+.2f} times risk per trade\n"
+            f"{row.reasons[0]}", token, chat_id,
+        )
+        with journal._connect() as conn:
+            conn.execute(
+                "UPDATE strategy_health_notifications SET last_state=?,updated_at=? WHERE strategy_id=? AND cohort_key=?",
+                (row.state, datetime.now(timezone.utc).isoformat(), int(row.strategy_id), row.cohort_key),
+            )
+        sent += 1
+    return sent

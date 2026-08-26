@@ -10,10 +10,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent
 PID_FILE = ROOT / ".collector-service.pid"
 HEARTBEAT_FILE = ROOT / ".collector-heartbeat.json"
+STUDY_VERSION_FILE = ROOT / ".collector-study-version"
 PAUSED_FILE = ROOT / ".collector-paused"
 SCAN_REQUEST_FILE = ROOT / ".collector-scan-now"
 BACKFILL_PID_FILE = ROOT / ".backfill.pid"
 BACKFILL_STATUS_FILE = ROOT / ".backfill-status.json"
+ENRICHMENT_STATUS_FILE = ROOT / ".enrichment-backfill-status.json"
+ENRICHMENT_RUNNER = ROOT / "enrichment_backfill.py"
 SUPERVISOR = ROOT / "collector_supervisor.py"
 TASK_NAME = "Price Channel Assistant Collector"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
@@ -55,6 +58,12 @@ def service_status() -> dict:
     except (TypeError, ValueError):
         pass
     running = bool(pid and (_pid_alive(pid) or heartbeat_fresh))
+    study_version = heartbeat.get("study_version")
+    if not study_version:
+        try:
+            study_version = STUDY_VERSION_FILE.read_text(encoding="utf-8").strip()
+        except OSError:
+            pass
     return {
         "running": running,
         "pid": pid if running else None,
@@ -62,6 +71,9 @@ def service_status() -> dict:
         "last_scan": heartbeat.get("last_scan"),
         "markets": heartbeat.get("markets"),
         "last_error": heartbeat.get("last_error"),
+        "study_version": study_version,
+        "orderflow_connected": heartbeat.get("orderflow_connected"),
+        "orderflow_error": heartbeat.get("orderflow_error"),
     }
 
 
@@ -178,3 +190,26 @@ def start_backfill() -> tuple[bool, str]:
         return True, "Historical backfill started. It continues in the background."
     except OSError as exc:
         return False, f"Could not start backfill: {exc}"
+
+
+def enrichment_status() -> dict:
+    try:
+        return json.loads(ENRICHMENT_STATUS_FILE.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return {"state": "not started", "completed": 0, "total": 0}
+
+
+def start_enrichment_backfill() -> tuple[bool, str]:
+    status = enrichment_status()
+    if status.get("state") == "running":
+        return True, "Derivatives backfill is already running."
+    python = ROOT / ".venv" / "Scripts" / "python.exe"
+    if not python.exists():
+        return False, "Project environment is missing. Run setup.cmd first."
+    try:
+        subprocess.Popen([str(python), str(ENRICHMENT_RUNNER)], cwd=ROOT,
+                         creationflags=CREATE_NO_WINDOW, stdout=subprocess.DEVNULL,
+                         stderr=subprocess.DEVNULL)
+        return True, "Derivatives backfill and evidence test started."
+    except OSError as exc:
+        return False, f"Could not start derivatives backfill: {exc}"

@@ -1,49 +1,47 @@
 from __future__ import annotations
 
-import os
-import time
 import json
+import os
 import threading
+import time
+from pathlib import Path
 from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 
-from analysis_engine import prepare
-from journal import (active_event_timeframes, compact_market_snapshots, compact_passive_observations, observe_active_events,
-                     record_market_snapshot, record_passive_event, update_passive_outcomes)
-from market_data import fetch_hyperliquid, fetch_hyperliquid_candles, list_hyperliquid_markets
-from research_engine import independent_timeframe_zones
-from telegram_alerts import process_all_current_alerts
-from validation_engine import (ensure_real_cases, pending_timeframes, record_away_control,
-                               update_cases)
-from saved_studies import refresh_studies
+from focused_alerts import send_confirmed_lower_channels
+from focused_channels import (STUDY_VERSION, assess_lower_channel, init_focused_db, monitored_tickers,
+                              record_channel, update_focused_outcomes)
+from market_data import fetch_binance_boundary_context, fetch_hyperliquid, list_hyperliquid_markets
+from matched_control_study import (match_unpaired_contacts, observe_ordinary_events,
+                                   pre_event_features, record_ordinary_event)
+from coinalyze_data import boundary_context as coinalyze_boundary_context
+from secondary_collector import secondary_collection_loop
+from orderflow_stream import orderflow_features, start_orderflow
 
 
 load_dotenv()
-SCAN_TIMEFRAMES = ("15m", "4h", "1d")
 HEARTBEAT_FILE = os.path.join(os.path.dirname(__file__), ".collector-heartbeat.json")
 SCAN_REQUEST_FILE = os.path.join(os.path.dirname(__file__), ".collector-scan-now")
 
 
-def alert_dispatch_loop() -> None:
-    """Deliver and retry alerts without waiting for a full market scan."""
-    while True:
-        try:
-            process_all_current_alerts()
-        except Exception as exc:
-            print(f"[Telegram] delivery will retry: {exc}", flush=True)
-        time.sleep(20)
-
-
-def write_heartbeat(markets: int, last_error: str | None = None) -> None:
-    temporary = HEARTBEAT_FILE + ".tmp"
+def write_heartbeat(markets: int, last_error: str | None = None,
+                    orderflow: dict | None = None) -> None:
+    temporary = f"{HEARTBEAT_FILE}.{os.getpid()}.{threading.get_ident()}.tmp"
     with open(temporary, "w", encoding="utf-8") as handle:
-        json.dump({"last_scan": datetime.now(timezone.utc).isoformat(), "markets": markets,
-                   "last_error": last_error}, handle)
+        orderflow = orderflow or {}
+        json.dump({"last_scan": datetime.now(timezone.utc).isoformat(), "markets": int(markets),
+                   "nearby_markets": len(monitored_tickers()), "last_error": last_error,
+                   "study_version": STUDY_VERSION,
+                   "orderflow_connected": bool(orderflow.get("orderflow_stream_connected")),
+                   "orderflow_error": orderflow.get("orderflow_stream_error")}, handle)
     os.replace(temporary, HEARTBEAT_FILE)
+    Path(os.path.join(os.path.dirname(__file__), ".collector-study-version")).write_text(
+        STUDY_VERSION, encoding="utf-8"
+    )
 
 
-def select_research_universe(catalog: list[dict], max_assets: int = 20,
+def select_research_universe(catalog: list[dict], max_assets: int = 12,
                              min_daily_volume: float = 1_000_000) -> list[str]:
     eligible = [item for item in catalog if float(item.get("day_notional_volume") or 0) >= min_daily_volume]
     eligible.sort(key=lambda item: float(item.get("day_notional_volume") or 0), reverse=True)
@@ -54,72 +52,79 @@ def configured_markets(catalog: list[dict] | None = None) -> list[str]:
     override = os.getenv("RESEARCH_MARKETS", "").strip()
     if override:
         return [item.strip() for item in override.split(",") if item.strip()]
-    maximum = max(1, int(os.getenv("RESEARCH_MAX_ASSETS", "20")))
+    source = catalog if catalog is not None else list_hyperliquid_markets()
+    crypto = [item for item in source if str(item.get("asset_class") or "crypto").lower() == "crypto"]
+    maximum = max(1, int(os.getenv("RESEARCH_MAX_ASSETS", "12")))
     minimum = max(0.0, float(os.getenv("RESEARCH_MIN_DAILY_VOLUME", "1000000")))
-    return select_research_universe(catalog if catalog is not None else list_hyperliquid_markets(),
-                                    maximum, minimum)
+    return select_research_universe(crypto, maximum, minimum)
 
 
 def scan_asset(symbol: str, metadata: dict | None = None) -> tuple[int, int]:
+    """Assess one market using only completed 15-minute candles."""
     live = fetch_hyperliquid(symbol, "15m", limit=500)
-    frames = {
-        "15m": live.candles,
-        "4h": fetch_hyperliquid_candles(symbol, "4h", limit=500),
-        "1d": fetch_hyperliquid_candles(symbol, "1d", limit=500),
-    }
-    if any(len(frame) < 120 for frame in frames.values()):
-        raise ValueError("insufficient 15m, 4h, or daily history")
-    extras = record_market_snapshot(symbol, live.extras)
+    channel = assess_lower_channel(symbol, live.candles)
+    if channel is None:
+        return 0, 0
+    context = dict(live.extras)
+    context.update(orderflow_features(symbol))
     if metadata:
-        extras.update({key: metadata.get(key) for key in (
+        context.update({key: metadata.get(key) for key in (
             "asset_class", "liquidity_group", "volume_percentile", "day_notional_volume",
         )})
-    matured = update_passive_outcomes(symbol, frames["15m"], {"15m"})
-    update_cases(symbol, frames["15m"], {"15m"})
-    slow_timeframes = (active_event_timeframes(symbol) | pending_timeframes(symbol)) & {"4h", "1d"}
-    if slow_timeframes:
-        outcome_candles = fetch_hyperliquid_candles(symbol, "1h", limit=1000)
-        matured += update_passive_outcomes(symbol, outcome_candles, slow_timeframes)
-        update_cases(symbol, outcome_candles, slow_timeframes)
-    zones = independent_timeframe_zones(frames)
-    latest = prepare(frames["15m"]).iloc[-1]
-    price, atr = float(latest.close), max(float(latest.atr), 1e-12)
-    observe_active_events(symbol, price, extras)
-    activated = 0
-    near_by_timeframe = {timeframe: False for timeframe in SCAN_TIMEFRAMES}
-    for zone in zones:
-        low, high = float(zone["Zone low"]), float(zone["Zone high"])
-        distance = 0.0 if low <= price <= high else min(abs(price - low), abs(price - high)) / atr
-        if distance <= .75:
-            for timeframe in str(zone.get("Timeframes", "")).split(","):
-                if timeframe.strip() in near_by_timeframe:
-                    near_by_timeframe[timeframe.strip()] = True
-            event_id, created = record_passive_event(symbol, zone, price, atr, extras)
-            ensure_real_cases(event_id)
-            activated += int(created)
-    # Placebo observations test whether channel-selected moments beat ordinary moments.
-    for timeframe, frame in frames.items():
-        if not near_by_timeframe[timeframe]:
-            prepared = prepare(frame).iloc[-1]
-            record_away_control(symbol, timeframe, float(prepared.close), max(float(prepared.atr), 1e-12), extras)
-    return activated, matured
+    price = float(live.extras.get("mark_price") or live.candles.iloc[-1].close)
+    context["matched_control_features"] = pre_event_features(live.candles, context)
+    observe_ordinary_events(symbol, price)
+    # Coinalyze is deliberately queried only near a boundary. This preserves
+    # the free allowance and keeps generic market context out of the study.
+    if channel.distance_atr <= .75:
+        try:
+            context.update(fetch_binance_boundary_context(symbol))
+        except Exception as exc:
+            context["binance_warning"] = str(exc)
+        try:
+            context.update(coinalyze_boundary_context(symbol))
+        except Exception as exc:
+            context["coinalyze_warning"] = str(exc)
+    _, created, phase = record_channel(channel, price, context)
+    record_ordinary_event(symbol, price, channel.atr, channel.distance_atr,
+                          context["matched_control_features"])
+    match_unpaired_contacts()
+    return int(created), int(phase == "Confirmed")
+
+
+def focused_watch_loop() -> None:
+    """Recheck nearby prospective candidates in both research groups once per minute."""
+    while True:
+        for ticker in monitored_tickers():
+            try:
+                scan_asset(ticker)
+            except Exception as exc:
+                print(f"[{ticker}] focused watch skipped: {exc}", flush=True)
+        try:
+            update_focused_outcomes()
+            delivered = send_confirmed_lower_channels()
+            if delivered:
+                print(f"Sent {delivered} confirmed lower-boundary alert(s).", flush=True)
+        except Exception as exc:
+            print(f"[Telegram] focused alert will retry: {exc}", flush=True)
+        time.sleep(max(30, int(os.getenv("FOCUSED_WATCH_SECONDS", "60"))))
 
 
 def run() -> None:
-    seconds = max(60, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300")))
-    threading.Thread(target=alert_dispatch_loop, name="telegram-alert-dispatch", daemon=True).start()
+    init_focused_db()
+    seconds = max(120, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300")))
     catalog = list_hyperliquid_markets()
     catalog_by_symbol = {item["symbol"]: item for item in catalog}
     markets = configured_markets(catalog)
     if not markets:
-        raise RuntimeError("No markets met the configured volume threshold.")
-    print(f"Researching {len(markets)} Hyperliquid markets every {seconds} seconds.")
-    print(", ".join(markets))
-    print("Events activate within 0.75 ATR of each timeframe zone; agreement is recorded as a research feature.")
-    print("Keep this window open. Press Ctrl+C to stop.")
+        raise RuntimeError("No liquid crypto markets met the research threshold.")
+    start_orderflow(markets)
+    write_heartbeat(len(markets), None, orderflow_features(markets[0]))
+    threading.Thread(target=focused_watch_loop, name="lower-channel-watch", daemon=True).start()
+    threading.Thread(target=secondary_collection_loop, args=(catalog,), name="secondary-research", daemon=True).start()
+    print(f"Studying 15-minute crypto lower channels in {len(markets)} markets.")
+    print("Every nearby detected boundary is rechecked approximately once per minute.")
     cycles = 0
-    disqualified: set[str] = set()
-    compact_market_snapshots()
     while True:
         if os.path.exists(SCAN_REQUEST_FILE):
             try:
@@ -127,43 +132,25 @@ def run() -> None:
             except OSError:
                 pass
         started = time.monotonic()
+        last_error = None
         for symbol in markets:
             try:
-                activated, matured = scan_asset(symbol, catalog_by_symbol.get(symbol))
-                stamp = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
-                suffix = f" | {activated} new event(s), {matured} matured" if activated or matured else ""
-                print(f"[{stamp}] scanned {symbol}{suffix}")
+                created, confirmed = scan_asset(symbol, catalog_by_symbol.get(symbol))
+                if created or confirmed:
+                    print(f"[{symbol}] {created} prospective candidate(s), {confirmed} confirmation(s)", flush=True)
             except Exception as exc:
-                print(f"[{symbol}] scan skipped: {exc}")
-                write_heartbeat(len(markets), f"{symbol}: {exc}")
-                if "insufficient 15m, 4h, or daily history" in str(exc):
-                    disqualified.add(symbol)
+                last_error = f"{symbol}: {exc}"
+                print(f"[{symbol}] scan skipped: {exc}", flush=True)
+            write_heartbeat(len(markets), last_error, orderflow_features(markets[0]))
         cycles += 1
-        write_heartbeat(len(markets))
-        if disqualified:
-            markets = [symbol for symbol in markets if symbol not in disqualified]
-            print(f"History-qualified universe: {len(markets)} markets")
-            if not markets:
-                raise RuntimeError("No selected markets have sufficient 15m, 4h, and daily history.")
+        write_heartbeat(len(markets), last_error, orderflow_features(markets[0]))
         if cycles % 12 == 0:
             try:
                 catalog = list_hyperliquid_markets()
                 catalog_by_symbol = {item["symbol"]: item for item in catalog}
-                markets = [symbol for symbol in configured_markets(catalog) if symbol not in disqualified]
-                print(f"Research universe refreshed: {len(markets)} markets")
+                markets = configured_markets(catalog)
             except Exception as exc:
-                print(f"Universe refresh failed; keeping current list: {exc}")
-            try:
-                refreshed = refresh_studies()
-                if refreshed:
-                    print(f"Updated {refreshed} saved strategy study/studies.")
-            except Exception as exc:
-                print(f"Saved strategy update skipped: {exc}")
-        if cycles % 288 == 0:
-            removed = compact_market_snapshots()
-            compacted = compact_passive_observations()
-            print(f"Storage maintenance removed {removed} superseded snapshots and compacted "
-                  f"{compacted['events_summarized']} completed events.")
+                print(f"Universe refresh failed; retaining current markets: {exc}", flush=True)
         remaining = seconds - (time.monotonic() - started)
         while remaining > 0 and not os.path.exists(SCAN_REQUEST_FILE):
             wait = min(2, remaining)

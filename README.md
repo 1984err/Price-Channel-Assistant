@@ -1,189 +1,138 @@
 # Price Channel Assistant
 
-Price Channel Assistant is a local Hyperliquid channel-reaction research app. It detects moving price channels, records what happens when markets reach their boundaries, and compares a current interaction with previously completed events.
+Price Channel Assistant is a local, research-first monitor for three connected questions:
 
-It is research software, not an execution bot. It does not connect a wallet, place trades, or require exchange trading permissions.
+> Do mechanically detected channel boundaries add information? What conditions separate respected boundaries from failed ones? When do those relationships persist or disappear?
 
-## Current design
+The app does not assume that a clearer line, an older line, or a line with more contacts is more likely to hold. Those values describe geometry only. The active research focuses on approach behavior, order flow, liquidity, positioning, broader regime, and post-contact behavior. Matched ordinary-price controls are required to determine whether the line contributed anything.
 
-The dashboard is research-first. Its normal workflow is **detect events → measure outcomes → challenge patterns on later data → promote only durable setups**. It does not require loading a chart or manually requesting generic analysis.
+## Current workflow
 
-### Strategy Report
+1. Scan the most liquid Hyperliquid crypto markets for 15-minute lower channels.
+2. Mechanically estimate a boundary from at least two separated pivots using only candles available before the newest two candles.
+3. Record line clarity, contacts, age, error, violations, and fake-line comparisons as variables—not trade filters.
+4. Recheck every nearby detected boundary approximately once per minute.
+5. Record the final approach, boundary contact, and whether price returns inside.
+6. Capture Hyperliquid, Binance, and optional Coinalyze conditions around contact without approving or rejecting the event from geometry.
+7. Send a follow-up when price returns inside after contact.
+8. Measure the direct result without imposing a trade: moved at least one ATR inside, accepted at least 0.55 ATR below, or no decisive reaction within 12 hours.
+9. Freeze ordinary-price events while price is at least one ATR away from the detected boundary.
+10. Match each later boundary contact to an earlier event from the same market using only pre-outcome momentum, volatility, liquidity, spread, and time-block information.
+11. Compare recovery rates only after both members of a pair complete the same 12-hour outcome test.
 
-The home page is written as an executive trading report. It answers whether the thesis has evidence of edge, shows each actual setup with its win rate and average result, separates promising and failing ideas, reports whether trades are available now, and tracks strategies saved by the user. Technical validation details are collapsed by default.
+## Main research page
 
-Controlled tests freeze the diagonal channel before the outcome is known. They evaluate both immediate entry and confirmed rejection-close entry, use candle-by-candle first-hit order, mark a candle that touches both stop and target as ambiguous, and deduct an estimated round-trip cost. Overlapping events for the same market, timeframe, and entry rule are excluded. The collector also records ordinary moments away from a boundary so channel contacts can be compared with a placebo baseline. `VALIDATION_ROUND_TRIP_BPS` sets the estimated all-in cost and defaults to 9 bps.
+The front page reports the study in trading language rather than exposing collector internals. It shows boundary contacts, completed outcomes, complete streaming-order-flow cases, market/day coverage, conditions currently being mapped, any measurements that separate recoveries from failures, live markets near a boundary, and recent completed cases. A condition remains labeled **Collecting** until enough completed cases exist; exploratory differences require at least five recoveries and five failures and are never presented as validated alert rules.
 
-### Trade Watchlist
+The **Does the trendline add useful information?** panel monitors the frozen matched-control experiment. Controls must come from the same market, trend regime, liquidity group, and UTC time block; weak matches are rejected. Both paths are evaluated on the same five-minute grid with the same 12-hour outcome rules. The panel reports completed comparisons, independent contact days, recovery rates, market-day-adjusted uncertainty, and average results after a fixed 13-basis-point fee-and-slippage allowance.
 
-This page lists recently scanned markets currently within 0.75 ATR of a detected boundary. A saved diagonal channel must be redetected by the collector before it remains eligible; a price revisit cannot resurrect an obsolete line. Fifteen-minute opportunities use a tighter freshness window than slower timeframes. It shows:
+The first formal decision occurs after at least 100 completed pairs across 20 market days. If the result remains statistically inconclusive, collection may continue to a maximum of 200 pairs across 40 days. A trendline effect must exceed comparable ordinary-price behavior, survive market-day clustering, and improve net results. Otherwise the predictive trendline thesis is retired; channels may remain available as a visual tool without being presented as evidence of edge.
 
-- Asset and timeframe
-- Upper or lower boundary
-- Current distance in ATR
-- Rejection, bounce, breakout, breakdown, or unresolved bias
-- Historical projection percentage
-- Research tier and later-sample validation status
-- Cross-timeframe context and each timeframe's separate research horizon
-- Last observation time
+## Line clarity is not reaction quality
 
-Results can be filtered and sorted by timeframe, boundary, distance, projection, evidence, or asset. Opposing channels detected on the same asset and timeframe are collapsed into one conflict row with directional guidance withheld. Selecting **Inspect** opens the saved event metadata without loading market data automatically.
+A boundary needs at least two separated pivots so a line can be estimated. The stored clarity measurements include:
 
-Filters are placed inside an **Apply filters** form, so several choices can be changed without repeatedly reloading the page.
+- number and age of prior contacts;
+- typical contact error normalized by ATR;
+- projection stability when individual contacts are removed;
+- error when the latest prior contact is held out;
+- material violation episodes;
+- stability of the parallel upper structure when available;
+- performance versus deliberately perturbed fake lines.
 
-### Strategy Lab
+These measurements help determine whether the system located a coherent structure. They do not imply that another bounce is more likely. Additional contacts may be helpful, irrelevant, or evidence that available liquidity is being consumed; the data must decide.
 
-This page tests historical return-into-channel setups rather than opening live paper trades. Its controls are submitted together with **Run this study**, preventing a full recalculation after every dropdown change. It reports decided trades, win rate, average result, simulated P&L, drawdown, asset results and a chronological 70/30 comparison.
+Earlier qualified/unqualified records remain stored for audit but do not control the current study, collection, or alerts. Spread and other earlier leads also remain measurements rather than active theses until later untouched evidence supports them.
 
-**Find the best setup from these filters** is the automatic trade finder. It respects the timeframe, boundary and optional market filters currently selected. Candidate rules are discovered using only the first 70% of matching trades; the untouched later 30% is then displayed separately. Automatic searching currently uses fixed profit targets because older opposite-boundary paths are incomplete.
+## Install and run
 
-**Save setup to Strategy Report** freezes the exact filters and adds the strategy to the home report. The collector updates saved strategies hourly as new completed events become available; it never silently changes their definitions.
-
-The automatic finder searches single and paired conditions, collapses near-identical nested results, and keeps discovery data separate from later validation data. Events without sufficient path evidence are excluded. If both stop and target were reached but compacted observations cannot establish which came first, the result is labeled ambiguous and excluded rather than guessed.
-
-Discovered fixed-ATR patterns show their full timeframe, boundary, stop, target and filters and can be applied to the simulator with **Use this setup**. The simulator also exposes an opposite-channel-boundary target for constructing structural alerts, but older event paths often ended after the initial reaction and cannot yet validate a full channel crossing. That mode is visibly marked incomplete and is excluded from automated pattern ranking until extended paths exist.
-
-Use **Create Telegram alert from this setup** to preserve the selected timeframe, boundary, asset, asset class, channel direction, liquidity, CVD and OI filters. Bot creation remains outside the app through Telegram's @BotFather. After pressing Start and messaging the bot once, paste its HTTP API token and select **Connect bot and find chat**; the app verifies the bot and discovers the chat ID automatically. Credentials are stored only in the local gitignored `.env`. Saved alerts can be renamed, paused or deleted. The collector sends at most one message per alert rule and boundary event, and Telegram failures do not interrupt research collection.
-
-Boundary Simulator alerts always require the current fade bias tested by the setup: upper-boundary alerts require rejection and lower-boundary alerts require bounce. Breakout- or breakdown-biased opportunities cannot trigger these alerts.
-
-Each alert includes the current scanned price, projected boundary-center reference entry, ATR, stop and target. Fixed-target rules use the saved ATR stop and reward/risk ratio. Structural rules target the projected opposite moving boundary. These are research reference levels, not guaranteed execution prices.
-
-### Optional event detail
-
-Charts are optional verification only. The inspector loads a saved frozen channel on demand and identifies the latest completed API candle. Hyperliquid's trading screen includes the live forming candle and can therefore show a different latest price or apparent contact. Automatically detected anchors may also differ from a user's manually drawn channel; neither visual is used as the source of the statistical result.
-
-## Background research
-
-The collector monitors a volume-ranked Hyperliquid universe on 15-minute, 4-hour, and daily channels. Each timeframe remains an independent event source. Nearby timeframe agreement or conflict is stored as context rather than required for activation.
-
-An event activates within 0.75 ATR of a detected boundary. The collector stores normalized approach, contact, and after-contact measurements and later labels:
-
-- Strong rejection
-- Strong breakthrough
-- Break then rejected
-- Chop/control
-
-Available public metrics include candles, mark/oracle basis, funding, open interest, taker-flow balance, visible order-book imbalance, spread, volume, and session context. Historical backfill is price-only because old order-flow and book snapshots cannot be reconstructed from the free source.
-
-Collection and statistical guidance do not call an AI model or consume AI tokens. The compact export is designed for later statistical or AI-assisted pattern analysis, but AI-generated conclusions are not currently presented as validated evidence.
-
-## Setup
-
-Requirements: Windows and Python 3.11 or newer.
-
-From CMD or the VS Code terminal:
+From Command Prompt:
 
 ```cmd
 setup.cmd
 run_dashboard.cmd
 ```
 
-The dashboard binds only to `127.0.0.1` and chooses an available port from 8510–8599, allowing it to run beside other local apps.
+The dashboard normally opens at `http://127.0.0.1:8510`. The collector starts automatically unless it has been manually stopped.
 
-Stop only the dashboard with:
-
-```cmd
-stop_dashboard.cmd
-```
-
-## Research controls
-
-The Strategy Report sidebar contains the normal controls:
-
-- **Start / Stop** controls the independent collector.
-- **Check markets now** requests another full-universe scan.
-- **Refresh** only reloads the displayed state; it does not trigger a scan.
-- **Add historical data** builds a price-only baseline in the background and safely skips duplicates.
-- **Start automatically when I sign in** creates a user-level Windows Startup entry without requiring administrator access.
-
-The collector survives browser and dashboard closure. Its supervisor restarts the collector after a crash and prevents duplicate instances.
-
-Hyperliquid requests are weight-paced to use roughly half of the documented IP allowance, leaving headroom for the trading interface. Shared market context is cached per DEX, market discovery is reused instead of repeated, slower outcome history is requested only while a 4-hour or daily event needs monitoring, and `429` responses honor Hyperliquid's retry delay. The app and browser still share the same public-IP allowance, so no client can guarantee that another program on the connection will never exhaust it.
-
-The command-line alternatives are:
+To start collection directly:
 
 ```cmd
 collect_data.cmd
-backfill_research.cmd
-install_collector_autostart.cmd
-uninstall_collector_autostart.cmd
 ```
 
 ## Configuration
 
-`setup.cmd` creates an ignored `.env` file from `.env.example`. Available settings:
+Copy `.env.example` to `.env`. The real `.env`, database, logs, process files, and exported research data are ignored by Git.
 
-```text
-RESEARCH_MARKETS=
-RESEARCH_MAX_ASSETS=20
+```env
+RESEARCH_MAX_ASSETS=12
 RESEARCH_MIN_DAILY_VOLUME=1000000
 COLLECTOR_INTERVAL_SECONDS=300
-BACKFILL_SCANS_PER_TIMEFRAME=80
-FRED_API_KEY=
-COINGLASS_API_KEY=
+FOCUSED_WATCH_SECONDS=60
+SECONDARY_RESEARCH_SECONDS=3600
 ```
 
-Leave `RESEARCH_MARKETS` blank to select qualified markets automatically by 24-hour Hyperliquid volume. Hyperliquid public market data requires no API key. FRED and CoinGlass keys are reserved for optional integrations and are not required by the current core workflow; an unpaid CoinGlass key may provide no usable endpoints.
+`RESEARCH_MARKETS=BTC,ETH,SOL` may be used to override the volume-ranked universe.
 
-Never put credentials in `.env.example` or commit `.env`.
+Telegram credentials are optional:
 
-## Storage retention
-
-The local SQLite database is intentionally bounded:
-
-- Detailed observations for completed events remain for 30 days.
-- Older completed events become permanent one-row summaries containing identity, outcome, phase medians, metric changes, ATR excursions, resolution time, and sample metadata.
-- Redundant detailed observations are deleted after successful summarization.
-- Market snapshots retain 14 days of detail, reduced 15-minute samples through 180 days, and nothing older.
-- Active or unresolved events are never compacted prematurely.
-
-Pattern Research, guidance, and exports combine recent detailed events with permanent summaries automatically.
-
-## Exporting research
-
-Generate a compact one-row-per-event CSV with:
-
-```cmd
-export_pattern_dataset.cmd
+```env
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
 ```
 
-The output is written under `data/exports/` and is excluded from Git because it can contain local research history.
+Existing credentials from the previous app remain usable. A separate follow-up is sent after an inward recovery is observed.
 
-## Tests
+## Data and privacy
+
+- Primary market data: Hyperliquid public API.
+- Optional delivery: Telegram Bot API.
+- Historical research remains in `data/channel_edge.db` but is not mixed into the new focused tables.
+- New tables begin with `lower_channel_`.
+- No API keys are committed.
+- The dashboard binds to localhost.
+
+## Why the research was redesigned
+
+An earlier sample suggested stronger geometry separated some outcomes, but that relationship was not stable enough to justify treating line quality as trade quality. The redesigned collector observes all detected contacts and asks what conditions actually separate respect from failure. It also requires a comparison with matched non-boundary behavior before attributing a move to the channel.
+
+## Secondary research
+
+The dashboard includes a separate **Secondary research** page. Crypto 4-hour lower channels, equity 15-minute lower channels, equity daily upper channels, and index 15-minute upper channels currently receive priority tracking but are not validated theses. Remaining asset, timeframe, and boundary cohorts stay visible as early or contradictory studies.
+
+Secondary collection runs at lower frequency and never creates primary Telegram alerts. A cohort can move to the primary page only after reaching the published sample, breadth, later-period, and control-comparison requirements.
+
+## AI Research Inbox
+
+The **AI Research Inbox** gives Hermes a controlled view of the accumulated research. Hermes does not run continuously. The page shows when a review is worthwhile, and it runs only after **Run AI Review** is pressed.
+
+Review readiness is based on independent evidence rather than database growth. A review is recommended after at least ten new matched comparisons across three new market days, or ten new completed boundary outcomes across three new contact days. A weekly review is shown only when meaningful new cases span at least two additional days. Repeated passive observations remain visible as collection activity but never trigger AI usage by themselves.
+
+## Order-flow and derivatives evidence
+
+The focused 15-minute crypto study now records synchronized Hyperliquid execution evidence near each tracked lower boundary: spread, book imbalance, depth within 5/10/25 basis points, top-of-book liquidity, recent taker imbalance, open interest, funding, and oracle basis. These are measurements for later pattern testing; none is treated as a proven signal by itself.
+
+The collector also maintains a continuous Hyperliquid WebSocket stream for the research universe. Raw messages remain in memory and are reduced to 5-second, 30-second, 2-minute, 5-minute, and 15-minute windows when a boundary observation is saved. Stored features include aggressive buy/sell imbalance, traded notional, price response, largest trade, spread behavior, bid-depth changes, and bid liquidity added or removed. This captures the sequence surrounding contact without retaining an indefinitely growing raw order-book archive.
+
+An optional free **Coinalyze** connection adds an external Binance-perpetual reference at boundary interactions: open-interest change, liquidations, long/short positioning, volume, and taker-buy share. Open **Data connections** in the app sidebar, paste the API key, and select **Save and test**. The key is stored only in the ignored local `.env` file and is never written to the research database or repository.
+
+After connecting, **Backfill and retest evidence** enriches eligible recorded contacts that remain within Coinalyze's intraday retention and creates `data/derivatives-evidence-test.json`. The report is exploratory and must be forward-validated before it affects alerts. Hyperliquid HIP-3 markets such as equity and commodity perps are intentionally excluded from Coinalyze enrichment because a crypto-perpetual reference would not represent their underlying order flow.
+
+Each review receives compressed, evidence-based summaries of geometry, contact conditions, outcomes, priority secondary studies, matched controls, recent changes, and collector health. Hermes is explicitly instructed to challenge the channel premise, seek alternative explanations, identify selection bias or leakage, and recommend retiring weak ideas. It produces a saved memo with a proposed frozen test; it cannot change the application itself.
+
+Every review also receives the permanent research mission and a bounded history of the previous eight memos, their evidence cutoffs, sample totals, and review statuses. Hermes must report what changed, revisit earlier recommendations by memo number, and avoid repeating an unchanged idea. After the user asks Codex to review a memo, Codex records whether the recommendation was approved for testing, rejected, or kept under observation. No dashboard decision step is required. This is persistent research memory, not model retraining; current evidence always takes priority over an older memo.
+
+The AI cannot change code, alerts, thresholds, studies, or stored market evidence. A delayed review does not lose data because the deterministic collector continues recording observations independently. If Hermes saves a completed memo but its command-line response returns only a session identifier, the app safely recovers the final assistant response from Hermes's local session database. New memos are automatically ready for discussion with Codex; no separate marking step is required.
+
+## Auto Channel
+
+The **Auto Channel** page is a separate manual charting utility. Select any available Hyperliquid market, timeframe, chart window, and optional slope direction, then press **Draw channel**. It draws one automatic parallel channel with anchors, midpoint, zoom, pan, and price/time hover tools. It produces no probability, analysis, recommendation, research event, or alert.
+
+## Development
 
 ```cmd
-.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .venv\Scripts\python.exe -m pytest -q
 ```
 
-## Repository and privacy safety
-
-The repository ignores:
-
-- `.env` and all non-example environment variants
-- `.venv` and Python/test caches
-- SQLite databases and support files
-- Research exports and screenshots
-- Collector heartbeats, locks, status, PID, and port files
-- Logs and editor settings
-- Private-key files and serialized local datasets
-
-Before pushing:
-
-```cmd
-git status --short
-git status --ignored
-git diff --cached
-```
-
-Do not use `git add -f` on ignored credentials or research data. If a credential is ever committed, revoke it and remove it from Git history; deleting it in a later commit is insufficient.
-
-## Important limitations
-
-- Automatic channels are mathematical candidates, not objective market truth.
-- Projections are descriptive frequencies, not guaranteed trade probabilities.
-- Public order books can be spoofed and do not reconstruct historical depth.
-- Free historical data cannot recreate old CVD, order-book, or spread conditions.
-- Results require adequate samples, walk-forward testing, and holdout validation before any claim of edge.
-- Controlled validation deducts a configurable fee/slippage estimate, but it cannot reproduce every user's execution quality or live risk management.
+See [SECURITY.md](SECURITY.md) for credential and disclosure guidance.
