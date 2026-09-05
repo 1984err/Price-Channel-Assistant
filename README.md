@@ -1,48 +1,94 @@
-# Price Channel Assistant
+# Strategy Designer
 
-Price Channel Assistant is a local, research-first monitor for three connected questions:
+Strategy Designer is a local research assistant for testing trading ideas. It helps answer a narrower and more useful question than “find me a strategy”:
 
-> Do mechanically detected channel boundaries add information? What conditions separate respected boundaries from failed ones? When do those relationships persist or disappear?
+> Does this clearly defined idea show evidence of an advantage after costs, ordinary-market comparison, later-period testing, and live paper observation—or should we stop studying it?
 
-The app does not assume that a clearer line, an older line, or a line with more contacts is more likely to hold. Those values describe geometry only. The active research focuses on approach behavior, order flow, liquidity, positioning, broader regime, and post-contact behavior. Matched ordinary-price controls are required to determine whether the line contributed anything.
+It does not place trades, connect a wallet, or promise an edge.
 
-## Current workflow
+## What the app does
 
-1. Scan the most liquid Hyperliquid crypto markets for 15-minute lower channels.
-2. Mechanically estimate a boundary from at least two separated pivots using only candles available before the newest two candles.
-3. Record line clarity, contacts, age, error, violations, and fake-line comparisons as variables—not trade filters.
-4. Recheck every nearby detected boundary approximately once per minute.
-5. Record the final approach, boundary contact, and whether price returns inside.
-6. Capture Hyperliquid, Binance, and optional Coinalyze conditions around contact without approving or rejecting the event from geometry.
-7. Send a follow-up when price returns inside after contact.
-8. Measure the direct result without imposing a trade: moved at least one ATR inside, accepted at least 0.55 ATR below, or no decisive reaction within 12 hours.
-9. Freeze ordinary-price events while price is at least one ATR away from the detected boundary.
-10. Match each later boundary contact to an earlier event from the same market using only pre-outcome momentum, volatility, liquidity, spread, and time-block information.
-11. Compare recovery rates only after both members of a pair complete the same 12-hour outcome test.
+1. You describe a measurable thesis in ordinary language.
+2. Hermes critiques the idea like a skeptical research committee. It may reject the idea, identify missing data, or map it to an executable study module.
+3. The deterministic validator checks the proposed event, outcome, control, costs, evidence minimum, and search budget. AI cannot bypass these rules.
+4. You freeze the definition. Any material change creates a new permanent version.
+5. Supported studies run with chronological validation, matched controls, modeled costs, conservative candle sequencing, and correlated-market adjustment.
+6. The research board gives a plain-language result: stop, redesign, keep collecting, or begin automatic paper validation.
+7. Hermes can later review new evidence for one selected study. It remains advisory and cannot change code, alerts, or study state.
 
-## Main research page
+Historical simulations are filters for weak ideas, not real fills. A study must survive later untouched evidence before it can enter live paper validation.
 
-The front page reports the study in trading language rather than exposing collector internals. It shows boundary contacts, completed outcomes, complete streaming-order-flow cases, market/day coverage, conditions currently being mapped, any measurements that separate recoveries from failures, live markets near a boundary, and recent completed cases. A condition remains labeled **Collecting** until enough completed cases exist; exploratory differences require at least five recoveries and five failures and are never presented as validated alert rules.
+## Pages
 
-The **Does the trendline add useful information?** panel monitors the frozen matched-control experiment. Controls must come from the same market, trend regime, liquidity group, and UTC time block; weak matches are rejected. Both paths are evaluated on the same five-minute grid with the same 12-hour outcome rules. The panel reports completed comparisons, independent contact days, recovery rates, market-day-adjusted uncertainty, and average results after a fixed 13-basis-point fee-and-slippage allowance.
+- **Research board** — the current answer, evidence, comparison, stability, and next decision for every study.
+- **Create a study** — thesis critique, frozen definitions, controlled discovery, historical results, paper validation, and study-specific Telegram controls.
+- **VWAP return zone** — the preserved specialized VWAP excursion study.
+- **Channel study** — the preserved channel-versus-ordinary-price experiment. Channel geometry is measured, not assumed to create an advantage.
+- **AI research inbox** — manual, study-specific Hermes reviews with prior memo memory.
+- **Settings** — collector health, data quality, storage, public-data connections, Telegram credentials, and migration integrity.
 
-The first formal decision occurs after at least 100 completed pairs across 20 market days. If the result remains statistically inconclusive, collection may continue to a maximum of 200 pairs across 40 days. A trendline effect must exceed comparable ordinary-price behavior, survive market-day clustering, and improve net results. Otherwise the predictive trendline thesis is retired; channels may remain available as a visual tool without being presented as evidence of edge.
+## Research standard
 
-## Line clarity is not reaction quality
+Every reusable study must define these items before results are evaluated:
 
-A boundary needs at least two separated pivots so a line can be estimated. The stored clarity measurements include:
+- the event and trade direction;
+- the outcome horizon, target, and stop;
+- fees, slippage, and any carry;
+- a behavior-specific ordinary-market control;
+- minimum events and market days;
+- chronological discovery and untouched validation periods;
+- an independent evidence unit that prevents one broad market move from counting as many separate confirmations;
+- a fixed experiment-family search budget and stopping rules.
 
-- number and age of prior contacts;
-- typical contact error normalized by ATR;
-- projection stability when individual contacts are removed;
-- error when the latest prior contact is held out;
-- material violation episodes;
-- stability of the parallel upper structure when available;
-- performance versus deliberately perturbed fake lines.
+The final report uses four evidence levels: **no evidence**, **weak evidence**, **promising but unconfirmed**, or **prospectively supported**. Favorable results never overwrite stopped or failed versions.
 
-These measurements help determine whether the system located a coherent structure. They do not imply that another bounce is more likely. Additional contacts may be helpful, irrelevant, or evidence that available liquidity is being consumed; the data must decide.
+## Supported study structures
 
-Earlier qualified/unqualified records remain stored for audit but do not control the current study, collection, or alerts. Spread and other earlier leads also remain measurements rather than active theses until later untouched evidence supports them.
+Reusable historical modules currently support:
+
+- band excursion and mean reversion;
+- compression and breakout;
+- reference cross or reclaim;
+- momentum continuation or reversal;
+- relative-strength continuation or convergence;
+- unusual volume and participation;
+- a fixed two-condition sequence.
+
+A prospective order-flow transition module is also available. It uses synchronized live measurements because the app cannot reconstruct historical full-depth order flow from candles.
+
+The specialized VWAP and channel studies keep their own evaluators and pages. A fundamentally different thesis requires a tested reusable module; the app will not force it into an invalid template.
+
+## Data collection
+
+The shared collector records:
+
+- Hyperliquid candles, market universe, liquidity, funding, open interest, oracle basis, trades, spread, visible depth, and book imbalance;
+- Binance spot and USD-M futures public streams where an exact symbol mapping exists;
+- synchronized 30-second cross-exchange buckets with source timestamps, latency, and alignment validity;
+- compact prospective VWAP, channel, order-flow, and paper-validation outcomes;
+- optional Coinalyze derivatives evidence when a key is supplied.
+
+Compressed Parquet stores shared market measurements once. SQLite stores study definitions, lifecycle decisions, evidence references, compact outcomes, alerts, and AI memos. Missing or misaligned intervals are recorded and cannot silently count as valid evidence.
+
+The default storage limit is 10 GB with 180-day retention for shared snapshot partitions. Permanent study definitions and compact outcomes remain. Earlier failed and superseded evidence is catalogued as archived rather than deleted.
+
+## Alerts and paper validation
+
+Telegram credentials are stored once under **Settings**. Each frozen study controls its own alert option.
+
+A study-specific paper alert is available only when:
+
+- the study is in **Live validation**;
+- its frozen historical result beat its untouched control after costs;
+- it contains an explicit positive horizon, target, stop, fee, and slippage definition.
+
+Messages state the frozen study version, paper entry, stop, target, expiration, and modeled cost. They never place an order. The older generic opportunity-alert system is retired and cannot send messages. Optional channel-study observation messages remain clearly labeled as research observations rather than trades.
+
+## Hermes
+
+Hermes runs only when requested. A study review receives that study’s frozen versions, completed experiments, controlled-search ledger, current evidence, and its prior eight memos. It is instructed to challenge the mechanism, leakage, selection bias, correlated evidence, costs, and alternative explanations.
+
+Hermes may recommend no action. It cannot execute a study, change a threshold, promote a result, or manufacture unavailable data.
 
 ## Install and run
 
@@ -53,85 +99,53 @@ setup.cmd
 run_dashboard.cmd
 ```
 
-The dashboard normally opens at `http://127.0.0.1:8510`. The collector starts automatically unless it has been manually stopped.
+The dashboard normally opens at `http://127.0.0.1:8510`. The collector starts automatically unless it was manually stopped.
 
-To start collection directly:
+To run only the collector:
 
 ```cmd
 collect_data.cmd
 ```
 
-## Configuration
+Copy `.env.example` to `.env` if setup has not already done so. The real `.env`, databases, logs, process files, screenshots, Parquet data, and research exports are ignored by Git.
 
-Copy `.env.example` to `.env`. The real `.env`, database, logs, process files, and exported research data are ignored by Git.
+Useful settings:
 
 ```env
+COINALYZE_API_KEY=
+TELEGRAM_BOT_TOKEN=
+TELEGRAM_CHAT_ID=
+RESEARCH_MARKETS=
 RESEARCH_MAX_ASSETS=12
 RESEARCH_MIN_DAILY_VOLUME=1000000
 COLLECTOR_INTERVAL_SECONDS=300
 FOCUSED_WATCH_SECONDS=60
 SECONDARY_RESEARCH_SECONDS=3600
+CANONICAL_FLOW_SECONDS=30
+CROSS_EXCHANGE_MAX_SKEW_SECONDS=10
+RESEARCH_STORAGE_CAP_GB=10
+RESEARCH_RETENTION_DAYS=180
 ```
 
-`RESEARCH_MARKETS=BTC,ETH,SOL` may be used to override the volume-ranked universe.
+Leaving `RESEARCH_MARKETS` blank uses the current high-volume eligible Hyperliquid universe.
 
-Telegram credentials are optional:
+## Important limitations
 
-```env
-TELEGRAM_BOT_TOKEN=
-TELEGRAM_CHAT_ID=
-```
+- Candle simulations cannot establish limit-order queue position or exact intrabar sequence.
+- Historical full-depth order book and rich order flow from before collection cannot be recreated.
+- Current-universe historical tests may still have survivorship limitations where old universe membership was not recorded.
+- Public-data availability and Hyperliquid HIP-3 history vary by market.
+- Statistical safeguards reduce false discoveries; they cannot prove that future performance will match a backtest.
+- Real-money execution testing remains outside this application.
 
-Existing credentials from the previous app remain usable. A separate follow-up is sent after an inward recovery is observed.
+## Migration and development
 
-## Data and privacy
+`system_audit.py` performs the final idempotent Strategy Designer cutover. It disables retired generic alert rules, catalogs active and archived evidence, and verifies database integrity without deleting research history. **Settings → System integrity** shows the result. The database keeps its older internal filename for compatibility; this does not affect the product or Git safety.
 
-- Primary market data: Hyperliquid public API.
-- Optional delivery: Telegram Bot API.
-- Historical research remains in `data/channel_edge.db` but is not mixed into the new focused tables.
-- New tables begin with `lower_channel_`.
-- No API keys are committed.
-- The dashboard binds to localhost.
-
-## Why the research was redesigned
-
-An earlier sample suggested stronger geometry separated some outcomes, but that relationship was not stable enough to justify treating line quality as trade quality. The redesigned collector observes all detected contacts and asks what conditions actually separate respect from failure. It also requires a comparison with matched non-boundary behavior before attributing a move to the channel.
-
-## Secondary research
-
-The dashboard includes a separate **Secondary research** page. Crypto 4-hour lower channels, equity 15-minute lower channels, equity daily upper channels, and index 15-minute upper channels currently receive priority tracking but are not validated theses. Remaining asset, timeframe, and boundary cohorts stay visible as early or contradictory studies.
-
-Secondary collection runs at lower frequency and never creates primary Telegram alerts. A cohort can move to the primary page only after reaching the published sample, breadth, later-period, and control-comparison requirements.
-
-## AI Research Inbox
-
-The **AI Research Inbox** gives Hermes a controlled view of the accumulated research. Hermes does not run continuously. The page shows when a review is worthwhile, and it runs only after **Run AI Review** is pressed.
-
-Review readiness is based on independent evidence rather than database growth. A review is recommended after at least ten new matched comparisons across three new market days, or ten new completed boundary outcomes across three new contact days. A weekly review is shown only when meaningful new cases span at least two additional days. Repeated passive observations remain visible as collection activity but never trigger AI usage by themselves.
-
-## Order-flow and derivatives evidence
-
-The focused 15-minute crypto study now records synchronized Hyperliquid execution evidence near each tracked lower boundary: spread, book imbalance, depth within 5/10/25 basis points, top-of-book liquidity, recent taker imbalance, open interest, funding, and oracle basis. These are measurements for later pattern testing; none is treated as a proven signal by itself.
-
-The collector also maintains a continuous Hyperliquid WebSocket stream for the research universe. Raw messages remain in memory and are reduced to 5-second, 30-second, 2-minute, 5-minute, and 15-minute windows when a boundary observation is saved. Stored features include aggressive buy/sell imbalance, traded notional, price response, largest trade, spread behavior, bid-depth changes, and bid liquidity added or removed. This captures the sequence surrounding contact without retaining an indefinitely growing raw order-book archive.
-
-An optional free **Coinalyze** connection adds an external Binance-perpetual reference at boundary interactions: open-interest change, liquidations, long/short positioning, volume, and taker-buy share. Open **Data connections** in the app sidebar, paste the API key, and select **Save and test**. The key is stored only in the ignored local `.env` file and is never written to the research database or repository.
-
-After connecting, **Backfill and retest evidence** enriches eligible recorded contacts that remain within Coinalyze's intraday retention and creates `data/derivatives-evidence-test.json`. The report is exploratory and must be forward-validated before it affects alerts. Hyperliquid HIP-3 markets such as equity and commodity perps are intentionally excluded from Coinalyze enrichment because a crypto-perpetual reference would not represent their underlying order flow.
-
-Each review receives compressed, evidence-based summaries of geometry, contact conditions, outcomes, priority secondary studies, matched controls, recent changes, and collector health. Hermes is explicitly instructed to challenge the channel premise, seek alternative explanations, identify selection bias or leakage, and recommend retiring weak ideas. It produces a saved memo with a proposed frozen test; it cannot change the application itself.
-
-Every review also receives the permanent research mission and a bounded history of the previous eight memos, their evidence cutoffs, sample totals, and review statuses. Hermes must report what changed, revisit earlier recommendations by memo number, and avoid repeating an unchanged idea. After the user asks Codex to review a memo, Codex records whether the recommendation was approved for testing, rejected, or kept under observation. No dashboard decision step is required. This is persistent research memory, not model retraining; current evidence always takes priority over an older memo.
-
-The AI cannot change code, alerts, thresholds, studies, or stored market evidence. A delayed review does not lose data because the deterministic collector continues recording observations independently. If Hermes saves a completed memo but its command-line response returns only a session identifier, the app safely recovers the final assistant response from Hermes's local session database. New memos are automatically ready for discussion with Codex; no separate marking step is required.
-
-## Auto Channel
-
-The **Auto Channel** page is a separate manual charting utility. Select any available Hyperliquid market, timeframe, chart window, and optional slope direction, then press **Draw channel**. It draws one automatic parallel channel with anchors, midpoint, zoom, pan, and price/time hover tools. It produces no probability, analysis, recommendation, research event, or alert.
-
-## Development
+Run the checks with:
 
 ```cmd
+.venv\Scripts\python.exe system_audit.py
 .venv\Scripts\python.exe -m pytest -q
 ```
 

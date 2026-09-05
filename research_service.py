@@ -18,11 +18,18 @@ BACKFILL_STATUS_FILE = ROOT / ".backfill-status.json"
 ENRICHMENT_STATUS_FILE = ROOT / ".enrichment-backfill-status.json"
 ENRICHMENT_RUNNER = ROOT / "enrichment_backfill.py"
 SUPERVISOR = ROOT / "collector_supervisor.py"
-TASK_NAME = "Price Channel Assistant Collector"
+DATABASE_FILE = ROOT / "data" / "channel_edge.db"
+TASK_NAME = "Strategy Designer Collector"
+LEGACY_TASK_NAME = "Price Channel Assistant Collector"
 CREATE_NO_WINDOW = 0x08000000 if os.name == "nt" else 0
 
 
 def _startup_file() -> Path:
+    appdata = Path(os.environ.get("APPDATA", ROOT))
+    return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Strategy Designer Research.cmd"
+
+
+def _legacy_startup_file() -> Path:
     appdata = Path(os.environ.get("APPDATA", ROOT))
     return appdata / "Microsoft" / "Windows" / "Start Menu" / "Programs" / "Startup" / "Price Channel Assistant Research.cmd"
 
@@ -58,6 +65,7 @@ def service_status() -> dict:
     except (TypeError, ValueError):
         pass
     running = bool(pid and (_pid_alive(pid) or heartbeat_fresh))
+    paused = PAUSED_FILE.exists()
     study_version = heartbeat.get("study_version")
     if not study_version:
         try:
@@ -66,14 +74,21 @@ def service_status() -> dict:
             pass
     return {
         "running": running,
+        "healthy": bool(running and heartbeat_fresh and not paused),
         "pid": pid if running else None,
-        "paused": PAUSED_FILE.exists(),
+        "paused": paused,
         "last_scan": heartbeat.get("last_scan"),
         "markets": heartbeat.get("markets"),
         "last_error": heartbeat.get("last_error"),
         "study_version": study_version,
         "orderflow_connected": heartbeat.get("orderflow_connected"),
         "orderflow_error": heartbeat.get("orderflow_error"),
+        "binance_spot_connected": heartbeat.get("binance_spot_connected"),
+        "binance_futures_connected": heartbeat.get("binance_futures_connected"),
+        "binance_spot_error": heartbeat.get("binance_spot_error"),
+        "binance_futures_error": heartbeat.get("binance_futures_error"),
+        "binance_aligned_markets": heartbeat.get("binance_aligned_markets"),
+        "database_bytes": DATABASE_FILE.stat().st_size if DATABASE_FILE.exists() else 0,
     }
 
 
@@ -113,13 +128,19 @@ def stop_service() -> tuple[bool, str]:
 
 
 def autostart_enabled() -> bool:
-    if _startup_file().exists():
+    if _startup_file().exists() or _legacy_startup_file().exists():
         return True
     result = subprocess.run(
         ["schtasks.exe", "/Query", "/TN", TASK_NAME], capture_output=True, text=True,
         creationflags=CREATE_NO_WINDOW,
     )
-    return result.returncode == 0
+    if result.returncode == 0:
+        return True
+    legacy = subprocess.run(
+        ["schtasks.exe", "/Query", "/TN", LEGACY_TASK_NAME], capture_output=True, text=True,
+        creationflags=CREATE_NO_WINDOW,
+    )
+    return legacy.returncode == 0
 
 
 def set_autostart(enabled: bool) -> tuple[bool, str]:
@@ -127,6 +148,9 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
         startup = _startup_file()
         try:
             startup.parent.mkdir(parents=True, exist_ok=True)
+            _legacy_startup_file().unlink(missing_ok=True)
+            subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", LEGACY_TASK_NAME],
+                           capture_output=True, creationflags=CREATE_NO_WINDOW)
             startup.write_text(
                 '@echo off\r\n'
                 f'start "" /min powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden '
@@ -139,7 +163,10 @@ def set_autostart(enabled: bool) -> tuple[bool, str]:
     else:
         try:
             _startup_file().unlink(missing_ok=True)
+            _legacy_startup_file().unlink(missing_ok=True)
             subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", TASK_NAME],
+                           capture_output=True, creationflags=CREATE_NO_WINDOW)
+            subprocess.run(["schtasks.exe", "/Delete", "/F", "/TN", LEGACY_TASK_NAME],
                            capture_output=True, creationflags=CREATE_NO_WINDOW)
             return True, "Automatic startup disabled."
         except OSError as exc:

@@ -11,6 +11,8 @@ from typing import Any
 
 import requests
 
+from study_modules import proposal_engine_catalog
+
 HERMES_ROOT = Path(os.getenv("LOCALAPPDATA", "")) / "hermes" / "hermes-agent"
 HERMES_PYTHON = HERMES_ROOT / "venv" / "Scripts" / "python.exe"
 HERMES_LAUNCHER = HERMES_ROOT / "hermes"
@@ -135,12 +137,15 @@ def review_strategy_change(payload: dict[str, Any]) -> str:
 def review_research_director(payload: dict[str, Any]) -> str:
     """Create a manual research memo; the model has no mutation authority."""
     prompt = (
-        "You are a skeptical quantitative investment committee whose goal is finding durable edge, not defending a channel thesis. "
+        "You are the skeptical quantitative investment committee for Strategy Designer. Your goal is finding durable edge, not defending any registered study, indicator, market story, or prior development effort. "
         "The supplied mission is permanent unless a human changes its version. Treat every assumption as unproven and "
         "actively try to falsify it. Ask whether the same behavior occurs without a line and whether regime, momentum, "
         "liquidity, positioning, asset selection, or measurement design explains the result better. Line clarity and "
         "touch count are descriptive geometry, never automatic evidence that a reaction should hold. "
         "Treat prior research memos and their human statuses as the study's institutional memory. "
+        "The selected study's controlled-discovery ledger is permanent. Do not propose a measurement set or combination "
+        "already recorded there unless later untouched evidence specifically contradicts it; identify the prior search id. "
+        "Never use one study's memo, search, or lifecycle decision as evidence for another study. "
         "Analyze only the supplied aggregate evidence. Do not repeat an earlier finding or experiment unless new evidence "
         "materially changes its support; if it remains unchanged, say so briefly and move on. Explicitly identify what is "
         "new since the last memo, which earlier recommendation is supported, weakened, contradicted, completed, or still "
@@ -150,14 +155,17 @@ def review_research_director(payload: dict[str, Any]) -> str:
         "or regime-concentrated samples. Look for contradictions, deteriorating relationships, operational data problems, "
         "selection bias, leakage, circular definitions, multiple testing, insufficient statistical power, repeated-event "
         "dependence, regime concentration, venue mismatch, latency, fees, slippage, and worthwhile new leads. Determine "
-        "whether the line adds incremental information beyond matched ordinary-price controls; order flow that works equally "
-        "well away from a line is not trendline edge. You must recommend retiring or "
+        "whether each event definition adds incremental information beyond matched ordinary-price behavior. For channel studies, order flow that works equally away from a line is not trendline edge. For VWAP studies, eventual reversion is not entry edge unless timing and risk remain economically useful. "
+        "For the selected study, recommend zero to five currently available measurements only when each clears a quantitative research gate: a plausible market mechanism, known availability before the decision, a measurable outcome, a credible matched control, enough independent cases to test, low redundancy with existing variables, potential economic value after costs, and a specific falsification or retirement threshold. A measurement that merely adds context, is conventional, or might possibly correlate does not qualify. Prefer no recommendation to a weak one and state 'No additional measurement currently meets the research standard' when none qualifies. Do not combine near-duplicate indicators or request data outside the supplied catalog. You must recommend retiring or "
         "redesigning a premise when contrary evidence warrants it; agreement with the current study receives no priority. "
+        "For every study included in the selected evidence scope, recommend exactly one lifecycle action: KEEP PRELIMINARY, CONTINUE VALIDATION, "
+        "PROMOTE CANDIDATE, DEMOTE, RETIRE, or NEEDS NEW CAPABILITY. A recommendation is advisory and must cite the "
+        "specific evidence threshold or failure; it never changes registry state. "
         "Do not hide behind generic cautions. Make a committee decision using exactly one label: REJECT, REBUILD, CONTINUE "
         "COLLECTING, or READY FOR FROZEN TEST. Explain the strongest reason the study may be wasting time and what evidence "
         "would change that judgment. Return a concise memo with exactly these headings: Committee decision, Thesis flaw, "
         "Identification and controls, Data integrity, Statistical validity, Market-microstructure validity, Economic and "
-        "execution validity, What the evidence actually supports, What to stop doing, Highest-value frozen experiment, "
+        "execution validity, What the evidence actually supports, Study lifecycle recommendations, What to stop doing, Highest-value frozen experiment, "
         "Evidence that would change the decision, Urgency. Every proposed adjustment must remain pending human review and "
         "require later untouched validation.\n\n"
         + json.dumps(payload, default=str)
@@ -173,6 +181,42 @@ def review_research_director(payload: dict[str, Any]) -> str:
     response = requests.post(url, headers=headers, json={
         "model": os.getenv("HERMES_MODEL", "hermes"),
         "messages": [{"role": "user", "content": prompt}], "temperature": 0.1,
+    }, timeout=120)
+    response.raise_for_status()
+    return response.json()["choices"][0]["message"]["content"]
+
+
+def critique_strategy_thesis(payload: dict[str, Any]) -> str:
+    """Critique a proposed study without creating, running, or changing one."""
+    supported_names = ", ".join(proposal_engine_catalog())
+    prompt = (
+        "You are the skeptical intake committee for Strategy Designer, a controlled quantitative research workshop. "
+        "Your job is to reject vague, circular, untestable, data-mined, or economically unrealistic theses and turn "
+        "a worthwhile idea into the smallest falsifiable experiment. Use only the supplied data catalog and supported "
+        "engines. Never imply that unavailable data exists. Never approve a study merely because a related backtest "
+        "looked profitable. Identify leakage, multiple-testing risk, correlated events, regime dependence, costs, "
+        "latency, and the correct ordinary-behavior control. A study needing a new event detector, data source, outcome "
+        "model, or execution model must be labeled NEEDS NEW CAPABILITY rather than forced into an existing template. "
+        "Return concise JSON only with these keys: decision (REJECT, READY FOR BACKFILL, READY FOR PROSPECTIVE, NEEDS NEW DATA, or NEEDS NEW "
+        "CAPABILITY), study_name, falsifiable_thesis, strongest_flaw, required_data, missing_data, supported_engine "
+        f"(one of {supported_names}, or unsupported), "
+        "recommended_measurements (an array of zero to five objects with measurement, reason, control, availability_at_decision, falsification_threshold, and economic_relevance), frozen_test, "
+        "study_specification (null unless READY FOR BACKFILL or READY FOR PROSPECTIVE; otherwise an object containing family_key, event with required_fields and fixed parameters, conditions, outcome, control, costs with fee_bps/slippage_bps, discovery_fraction, minimum_events, minimum_market_days, maximum_family_tests, and stopping_rules), and evidence_needed. "
+        "A recommended measurement must have a plausible market mechanism, be available before the decision, support a measurable outcome and credible matched control, have enough independent cases to test, add information beyond existing variables, retain potential value after costs, and have a clear falsification threshold. Generic context and 'might help' are not sufficient. Return an empty recommended_measurements array when nothing clears this gate. A frozen specification must use only fixed numeric or categorical values—never prose placeholders—and define its ordinary-behavior control, modeled costs, evidence floor, family search budget, success threshold and stopping threshold before data is examined. Use READY FOR PROSPECTIVE only for orderflow_transition because historical depth is unavailable. Its event must define metric, operator, threshold, minimum_history_seconds, trade_direction and cooldown_seconds; its outcome must define horizon_seconds. Do not claim it has backtest evidence. Recommend only measurements in the supplied available_data catalog. You have no authority "
+        "to run a backfill, create a study, promote it, change alerts, or modify code.\n\n"
+        + json.dumps(payload, default=str)
+    )
+    if local_available():
+        return _review_local(prompt)
+    url = os.environ["HERMES_API_URL"].rstrip("/")
+    if not url.endswith("/chat/completions"):
+        url += "/chat/completions"
+    headers = {"Content-Type": "application/json"}
+    if os.getenv("HERMES_API_KEY"):
+        headers["Authorization"] = f"Bearer {os.environ['HERMES_API_KEY']}"
+    response = requests.post(url, headers=headers, json={
+        "model": os.getenv("HERMES_MODEL", "hermes"),
+        "messages": [{"role": "user", "content": prompt}], "temperature": 0.0,
     }, timeout=120)
     response.raise_for_status()
     return response.json()["choices"][0]["message"]["content"]

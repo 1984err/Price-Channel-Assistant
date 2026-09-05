@@ -171,6 +171,24 @@ def fetch_hyperliquid_candles(symbol: str, interval: str, limit: int = 1200) -> 
     return pd.DataFrame(rows).tail(limit)
 
 
+def fetch_hyperliquid_candles_range(symbol: str, interval: str, start: pd.Timestamp,
+                                    end: pd.Timestamp) -> pd.DataFrame:
+    """Fetch completed candles inside an explicit historical interval."""
+    symbol = normalize_hyperliquid_symbol(symbol)
+    start_ms = int(pd.to_datetime(start, utc=True).timestamp() * 1000)
+    end_ms = int(pd.to_datetime(end, utc=True).timestamp() * 1000)
+    raw = _post(HYPERLIQUID_INFO, {"type": "candleSnapshot", "req": {
+        "coin": symbol, "interval": HL_INTERVAL[interval],
+        "startTime": start_ms, "endTime": end_ms,
+    }})
+    rows = [{
+        "time": pd.to_datetime(item["t"], unit="ms", utc=True), "close_time": int(item["T"]),
+        "open": float(item["o"]), "high": float(item["h"]), "low": float(item["l"]),
+        "close": float(item["c"]), "volume": float(item["v"]), "trades": int(item.get("n", 0)),
+    } for item in raw if int(item["T"]) <= end_ms]
+    return pd.DataFrame(rows)
+
+
 def fetch_hyperliquid(symbol: str, interval: str, limit: int = 1200) -> MarketSnapshot:
     symbol = normalize_hyperliquid_symbol(symbol)
     candles = fetch_hyperliquid_candles(symbol, interval, limit)

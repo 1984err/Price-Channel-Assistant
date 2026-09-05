@@ -1,22 +1,26 @@
 $ErrorActionPreference = "Stop"
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$PidFile = Join-Path $ProjectDir ".channel-edge.pid"
-$PortFile = Join-Path $ProjectDir ".channel-edge.port"
+$PidFile = Join-Path $ProjectDir ".strategy-designer.pid"
+$PortFile = Join-Path $ProjectDir ".strategy-designer.port"
+$LegacyPidFile = Join-Path $ProjectDir ".channel-edge.pid"
+$LegacyPortFile = Join-Path $ProjectDir ".channel-edge.port"
 
-if (-not (Test-Path -LiteralPath $PidFile)) {
-    Write-Host "Price Channel Assistant is not running, or its PID file is missing."
+$ActivePidFile = if (Test-Path -LiteralPath $PidFile) { $PidFile } elseif (Test-Path -LiteralPath $LegacyPidFile) { $LegacyPidFile } else { $null }
+if (-not $ActivePidFile) {
+    Write-Host "Strategy Designer is not running, or its PID file is missing."
     exit 0
 }
 
-$DashboardPid = [int](Get-Content -LiteralPath $PidFile -Raw)
+$ActivePortFile = if ($ActivePidFile -eq $LegacyPidFile) { $LegacyPortFile } else { $PortFile }
+$DashboardPid = [int](Get-Content -LiteralPath $ActivePidFile -Raw)
 $Process = Get-Process -Id $DashboardPid -ErrorAction SilentlyContinue
 if ($Process) {
     Stop-Process -Id $DashboardPid
-    Write-Host "Price Channel Assistant stopped (PID $DashboardPid)."
+    Write-Host "Strategy Designer stopped (PID $DashboardPid)."
 }
 else {
-    Write-Host "The saved Price Channel Assistant process is no longer running."
+    Write-Host "The saved Strategy Designer process is no longer running."
 }
 
-Remove-Item -LiteralPath $PidFile -Force
-Remove-Item -LiteralPath $PortFile -Force -ErrorAction SilentlyContinue
+Remove-Item -LiteralPath $ActivePidFile -Force
+Remove-Item -LiteralPath $ActivePortFile -Force -ErrorAction SilentlyContinue

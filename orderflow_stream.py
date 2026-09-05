@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 from collections import defaultdict, deque
 from dataclasses import dataclass, field
+from datetime import datetime, timezone
 import json
 import threading
 import time
@@ -38,6 +39,8 @@ class HyperliquidOrderFlow:
         self._thread: threading.Thread | None = None
         self.connected = False
         self.last_error: str | None = None
+        self._loop: asyncio.AbstractEventLoop | None = None
+        self._socket: Any = None
 
     def start(self) -> None:
         if self._thread and self._thread.is_alive():
@@ -49,24 +52,42 @@ class HyperliquidOrderFlow:
         asyncio.run(self._run_forever())
 
     async def _run_forever(self) -> None:
+        self._loop = asyncio.get_running_loop()
         delay = 2
         while True:
             try:
                 async with websockets.connect(WS_URL, ping_interval=20, ping_timeout=20,
                                               open_timeout=15, max_size=4_000_000) as socket:
-                    for symbol in self.symbols:
-                        for channel in ("trades", "l2Book", "activeAssetCtx"):
-                            await socket.send(json.dumps({
-                                "method": "subscribe", "subscription": {"type": channel, "coin": symbol},
-                            }))
+                    self._socket = socket
+                    await self._subscribe(socket, list(self.symbols))
                     self.connected, self.last_error, delay = True, None, 2
                     async for raw in socket:
                         self._handle(json.loads(raw))
             except Exception as exc:
                 self.connected = False
                 self.last_error = str(exc)
+                self._socket = None
                 await asyncio.sleep(delay)
                 delay = min(delay * 2, 30)
+
+    @staticmethod
+    async def _subscribe(socket: Any, symbols: list[str]) -> None:
+        for symbol in symbols:
+            for channel in ("trades", "l2Book", "activeAssetCtx"):
+                await socket.send(json.dumps({
+                    "method": "subscribe", "subscription": {"type": channel, "coin": symbol},
+                }))
+
+    def ensure_symbols(self, symbols: list[str]) -> list[str]:
+        """Subscribe new study markets without restarting or adding REST requests."""
+        with self._lock:
+            new = [symbol for symbol in dict.fromkeys(symbols) if symbol and symbol not in self.symbols]
+            self.symbols.extend(new)
+            loop, socket = self._loop, self._socket
+        if new and loop and socket and self.connected:
+            future = asyncio.run_coroutine_threadsafe(self._subscribe(socket, new), loop)
+            future.result(timeout=10)
+        return new
 
     def _handle(self, message: dict[str, Any]) -> None:
         channel, data = message.get("channel"), message.get("data")
@@ -151,10 +172,17 @@ class HyperliquidOrderFlow:
         result: dict[str, Any] = {
             "orderflow_stream_connected": self.connected,
             "orderflow_stream_age_seconds": max(0.0, now - last_update) if last_update else None,
+            "orderflow_exchange_at": datetime.fromtimestamp(
+                max([row["time"] for row in trades + books], default=last_update or now), timezone.utc
+            ).isoformat(),
             "orderflow_stream_history_seconds": max(
                 0.0, now - min([row["time"] for row in trades + books], default=now)
             ),
         }
+        if books:
+            result["orderflow_mid_price"] = books[-1]["mid"]
+        elif trades:
+            result["orderflow_mid_price"] = trades[-1]["last"]
         if self.last_error:
             result["orderflow_stream_error"] = self.last_error
         for window in WINDOWS:
@@ -216,3 +244,7 @@ def start_orderflow(symbols: list[str]) -> HyperliquidOrderFlow:
 
 def orderflow_features(symbol: str) -> dict[str, Any]:
     return _INSTANCE.features(symbol) if _INSTANCE else {"orderflow_stream_connected": False}
+
+
+def ensure_orderflow_symbols(symbols: list[str]) -> list[str]:
+    return _INSTANCE.ensure_symbols(symbols) if _INSTANCE else []

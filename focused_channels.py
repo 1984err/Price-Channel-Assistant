@@ -103,6 +103,7 @@ def init_focused_db() -> None:
                 distance_atr REAL NOT NULL,
                 phase TEXT NOT NULL,
                 context_json TEXT NOT NULL DEFAULT '{}',
+                snapshot_id TEXT,
                 PRIMARY KEY(candidate_id,captured_minute),
                 FOREIGN KEY(candidate_id) REFERENCES lower_channel_candidates(id)
             );
@@ -139,6 +140,11 @@ def init_focused_db() -> None:
             );
             """
         )
+        observation_columns = {str(row["name"]) for row in conn.execute(
+            "PRAGMA table_info(lower_channel_observations)"
+        ).fetchall()}
+        if "snapshot_id" not in observation_columns:
+            conn.execute("ALTER TABLE lower_channel_observations ADD COLUMN snapshot_id TEXT")
         columns = {row["name"] for row in conn.execute("PRAGMA table_info(lower_channel_candidates)").fetchall()}
         if "fake_line_percentile" not in columns:
             conn.execute("ALTER TABLE lower_channel_candidates ADD COLUMN fake_line_percentile REAL NOT NULL DEFAULT 0")
@@ -315,7 +321,8 @@ def _fingerprint(channel: LowerChannel) -> str:
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
-def record_channel(channel: LowerChannel, price: float, context: dict[str, Any] | None = None) -> tuple[int, bool, str]:
+def record_channel(channel: LowerChannel, price: float, context: dict[str, Any] | None = None,
+                   snapshot_id: str | None = None) -> tuple[int, bool, str]:
     init_focused_db()
     now = datetime.now(timezone.utc)
     fingerprint = _fingerprint(channel)
@@ -379,10 +386,11 @@ def record_channel(channel: LowerChannel, price: float, context: dict[str, Any] 
         minute = now.replace(second=0, microsecond=0).isoformat()
         conn.execute(
             """INSERT OR REPLACE INTO lower_channel_observations
-               (candidate_id,captured_minute,captured_at,price,boundary_price,distance_atr,phase,context_json)
-               VALUES (?,?,?,?,?,?,?,?)""",
+               (candidate_id,captured_minute,captured_at,price,boundary_price,distance_atr,phase,
+                context_json,snapshot_id)
+               VALUES (?,?,?,?,?,?,?,?,?)""",
             (candidate_id, minute, now.isoformat(), float(price), channel.boundary_price,
-             channel.distance_atr, phase, json.dumps(context)),
+             channel.distance_atr, phase, json.dumps({} if snapshot_id else context), snapshot_id),
         )
         external = {key: value for key, value in context.items()
                     if key.startswith("coinalyze_") or key.startswith("binance_")}

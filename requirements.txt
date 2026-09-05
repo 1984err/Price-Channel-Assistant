@@ -1,8 +1,8 @@
 streamlit==1.61.1
 pandas==3.0.5
 numpy==2.5.1
-plotly==6.9.0
 requests==2.34.2
-Pillow==12.3.0
 python-dotenv==1.2.2
 websockets==16.1.1
+duckdb==1.5.5
+pyarrow==24.0.0

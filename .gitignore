@@ -16,6 +16,8 @@ htmlcov/
 !.env.example
 .channel-edge.pid
 .channel-edge.port
+.strategy-designer.pid
+.strategy-designer.port
 .collector-service.pid
 .collector-service.lock
 .collector-heartbeat.json

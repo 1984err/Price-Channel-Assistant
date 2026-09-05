@@ -3,11 +3,14 @@ from __future__ import annotations
 import pandas as pd
 import streamlit as st
 
+from focused_alerts import alert_settings, save_alert_settings
 from research_service import service_status
 from secondary_research import cohort_report, graduation_requirements
+from study_registry import available_market_catalog
+from telegram_alerts import credentials
 
 
-st.set_page_config(page_title="Secondary Channel Research", page_icon="PCA", layout="wide")
+st.set_page_config(page_title="Channel Study · Strategy Designer", page_icon="SD", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
 [data-testid="stSidebar"]{border-right:1px solid #23263a}[data-testid="stSidebarNav"]{display:none}
@@ -18,18 +21,49 @@ st.markdown("""<style>
 </style>""", unsafe_allow_html=True)
 
 with st.sidebar:
-    st.image("assets/price-channel-assistant-logo.png", width="stretch")
-    st.page_link("app.py", label="Primary study", icon="📍")
-    st.page_link("pages/Secondary_Research.py", label="Secondary research", icon="🧬")
-    st.page_link("pages/Research_Inbox.py", label="AI Research Inbox", icon="🧠")
-    st.page_link("pages/Auto_Channel.py", label="Auto Channel", icon="📈")
+    st.image("assets/strategy-designer-logo.png", width="stretch")
+    st.page_link("app.py", label="Research board", icon="🏆")
+    st.page_link("pages/New_Study.py", label="Create a study", icon="🧪")
+    st.page_link("pages/VWAP_Return_Zone.py", label="VWAP return zone", icon="🧲")
+    st.page_link("pages/Secondary_Research.py", label="Channel study", icon="📐")
+    st.page_link("pages/Research_Inbox.py", label="AI research inbox", icon="🧠")
+    st.page_link("pages/Settings.py", label="Settings", icon="⚙️")
     st.divider()
     status = service_status()
     (st.success if status["running"] else st.error)("Collector running" if status["running"] else "Collector stopped")
     st.caption("Secondary cohorts are updated at lower frequency and cannot generate primary alerts.")
 
-st.title("Secondary Channel Research")
+st.title("Channel Study")
 st.caption("Independent market and timeframe cohorts retained until sufficient evidence supports graduation.")
+
+st.subheader("Alerts")
+st.info("No channel **trade-alert preset** is available. The channel study has not established a trade with positive incremental value over matched ordinary-price behavior.")
+token, chat_id = credentials()
+with st.expander("Optional research observation messages"):
+    st.caption("These report study events for observation. They are not entries, exits, probabilities or trade recommendations.")
+    if not token or not chat_id:
+        st.warning("Connect Telegram in Settings before enabling study messages.")
+    current_alerts = alert_settings()
+
+    @st.cache_data(ttl=600, show_spinner=False)
+    def alert_market_options() -> list[str]:
+        return [str(item["symbol"]) for item in available_market_catalog()]
+
+    options = alert_market_options()
+    selected = [item for item in current_alerts.get("assets", []) if item in options]
+    with st.form("channel_research_messages"):
+        enabled = st.checkbox("Enable channel-study messages", value=bool(current_alerts["enabled"]))
+        contact = st.checkbox("Boundary proximity observation", value=bool(current_alerts["boundary_alerts"]))
+        recovery = st.checkbox("Observed return-inside follow-up", value=bool(current_alerts["confirmation_alerts"]))
+        require_flow = st.checkbox("Require two minutes of live order-flow coverage",
+                                   value=bool(current_alerts["require_orderflow"]))
+        markets = st.multiselect("Markets (blank means every researched market)", options, default=selected)
+        save_messages = st.form_submit_button("Save channel-study messages", type="primary")
+    if save_messages:
+        save_alert_settings({"enabled": enabled, "boundary_alerts": contact,
+                             "confirmation_alerts": recovery, "require_orderflow": require_flow,
+                             "minimum_orderflow_seconds": 120, "assets": markets})
+        st.success("Channel-study message settings saved.")
 
 
 @st.cache_data(ttl=300, show_spinner=False)

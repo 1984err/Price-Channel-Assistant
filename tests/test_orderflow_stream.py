@@ -23,8 +23,15 @@ def test_stream_reduces_trades_and_book_changes_to_research_features():
     assert features["of_30s_sell_share"] > .66
     assert features["of_30s_bid_depth_25bps_change_pct"] > 0
     assert features["of_30s_bid_added_25bps"] > 0
+    assert features["orderflow_mid_price"] == 100
 
 
 def test_empty_stream_is_explicitly_unavailable():
     features = HyperliquidOrderFlow(["BTC"]).features("BTC")
     assert features["orderflow_stream_connected"] is False
+
+
+def test_new_study_markets_are_retained_for_next_connection():
+    stream = HyperliquidOrderFlow(["BTC"])
+    assert stream.ensure_symbols(["ETH", "BTC"]) == ["ETH"]
+    assert stream.symbols == ["BTC", "ETH"]

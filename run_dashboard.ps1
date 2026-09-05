@@ -6,26 +6,30 @@ param(
 $ErrorActionPreference = "Stop"
 $ProjectDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $PythonExe = Join-Path $ProjectDir ".venv\Scripts\python.exe"
-$PidFile = Join-Path $ProjectDir ".channel-edge.pid"
-$PortFile = Join-Path $ProjectDir ".channel-edge.port"
+$PidFile = Join-Path $ProjectDir ".strategy-designer.pid"
+$PortFile = Join-Path $ProjectDir ".strategy-designer.port"
+$LegacyPidFile = Join-Path $ProjectDir ".channel-edge.pid"
+$LegacyPortFile = Join-Path $ProjectDir ".channel-edge.port"
 
 if (-not (Test-Path -LiteralPath $PythonExe)) {
     throw "Project environment not found. Run: python -m venv .venv; .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
 }
 
-if (Test-Path -LiteralPath $PidFile) {
-    $ExistingPid = [int](Get-Content -LiteralPath $PidFile -Raw)
+$ExistingPidFile = if (Test-Path -LiteralPath $PidFile) { $PidFile } elseif (Test-Path -LiteralPath $LegacyPidFile) { $LegacyPidFile } else { $null }
+if ($ExistingPidFile) {
+    $ExistingPortFile = if ($ExistingPidFile -eq $LegacyPidFile) { $LegacyPortFile } else { $PortFile }
+    $ExistingPid = [int](Get-Content -LiteralPath $ExistingPidFile -Raw)
     $ExistingProcess = Get-Process -Id $ExistingPid -ErrorAction SilentlyContinue
     if ($ExistingProcess) {
-        $ExistingPort = if (Test-Path -LiteralPath $PortFile) { Get-Content -LiteralPath $PortFile -Raw } else { "unknown" }
-        Write-Host "Price Channel Assistant is already running (PID $ExistingPid, port $ExistingPort)."
+        $ExistingPort = if (Test-Path -LiteralPath $ExistingPortFile) { Get-Content -LiteralPath $ExistingPortFile -Raw } else { "unknown" }
+        Write-Host "Strategy Designer is already running (PID $ExistingPid, port $ExistingPort)."
         if (-not $NoBrowser -and $ExistingPort -ne "unknown") {
             Start-Process "http://127.0.0.1:$ExistingPort"
         }
         exit 0
     }
-    Remove-Item -LiteralPath $PidFile -Force
-    Remove-Item -LiteralPath $PortFile -Force -ErrorAction SilentlyContinue
+    Remove-Item -LiteralPath $ExistingPidFile -Force
+    Remove-Item -LiteralPath $ExistingPortFile -Force -ErrorAction SilentlyContinue
 }
 
 function Test-PortAvailable([int]$Candidate) {
@@ -71,7 +75,7 @@ Set-Content -LiteralPath $PidFile -Value $Process.Id
 Set-Content -LiteralPath $PortFile -Value $Port
 
 $Url = "http://127.0.0.1:$Port"
-Write-Host "Price Channel Assistant started at $Url (PID $($Process.Id))."
+Write-Host "Strategy Designer started at $Url (PID $($Process.Id))."
 Write-Host "Stop it with: .\stop_dashboard.cmd"
 Start-Sleep -Milliseconds 900
 if (-not $NoBrowser) {

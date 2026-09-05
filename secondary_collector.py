@@ -8,6 +8,7 @@ import time
 from journal import save_backfill_event
 from market_data import fetch_hyperliquid_candles
 from research_engine import historical_price_events
+from canonical_store import storage_budget_available
 
 
 STATUS_FILE = Path(__file__).resolve().parent / ".secondary-research-status.json"
@@ -49,6 +50,9 @@ def secondary_collection_loop(catalog: list[dict]) -> None:
     time.sleep(180)
     interval = max(1800, int(os.getenv("SECONDARY_RESEARCH_SECONDS", "3600")))
     while True:
+        if not storage_budget_available():
+            time.sleep(60)
+            continue
         try:
             result = collect_secondary_once(catalog)
             print(f"Secondary research added {result['new_events']} event(s) across {result['markets']} markets.", flush=True)

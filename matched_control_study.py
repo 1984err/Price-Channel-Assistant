@@ -8,6 +8,7 @@ from typing import Any
 import pandas as pd
 
 import journal
+from canonical_store import load_snapshot_features
 from analysis_engine import prepare
 from focused_channels import INVALIDATION_DISTANCE_ATR, STUDY_VERSION, init_focused_db
 
@@ -207,7 +208,7 @@ def observe_ordinary_events(ticker: str, price: float, captured_at: datetime | N
 
 def _contact_features(conn: Any, candidate_id: int) -> dict[str, Any]:
     row = conn.execute(
-        """SELECT o.context_json FROM lower_channel_observations o
+        """SELECT o.context_json,o.snapshot_id FROM lower_channel_observations o
            JOIN lower_channel_candidates c ON c.id=o.candidate_id
            WHERE o.candidate_id=? AND o.captured_at>=c.contact_at ORDER BY o.captured_at LIMIT 1""",
         (candidate_id,),
@@ -215,7 +216,7 @@ def _contact_features(conn: Any, candidate_id: int) -> dict[str, Any]:
     if not row:
         return {}
     try:
-        context = json.loads(row["context_json"] or "{}")
+        context = load_snapshot_features(row["snapshot_id"], row["context_json"])
         return dict(context.get("matched_control_features") or {})
     except (json.JSONDecodeError, TypeError):
         return {}
