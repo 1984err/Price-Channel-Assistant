@@ -38,10 +38,10 @@ def test_board_translates_historical_and_paper_results(monkeypatch, tmp_path):
                "signal_at": "2026-01-01T00:00:00Z", "entry": 100, "stop": 99,
                "target": 102, "expires_at": "2026-01-01T02:00:00Z"}
     record_live_signal(spec_id, "automatic-one", "automatic", payload)
-    append_live_outcome(spec_id, "automatic-one", "automatic", {"result": "Target", "net_return": .02})
+    append_live_outcome(spec_id, "automatic-one", "automatic", {"result": "Target", "net_return": .02, "exit_at":"2026-01-01T01:00:00Z"})
     record = study_status.research_board_records()[0]
     assert record["answer"] == "Promising but unconfirmed"
     assert record["performance"].startswith("+0.40%")
-    assert "1 completed paper signals" in record["paper"]
-    assert "100% profitable" in record["paper"]
+    assert "1 measured paper outcomes" in record["paper"]
+    assert "100% positive" in record["paper"]
     assert record["alert"] == "Available but off"

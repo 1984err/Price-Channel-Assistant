@@ -224,11 +224,17 @@ def validate_specification(spec: StudySpecification) -> list[str]:
     if not spec.event:
         errors.append("A machine-readable event definition is required.")
     supported_operators = {">", ">=", "<", "<=", "=", "==", "eq", "between"}
+    if any(not isinstance(getattr(spec, name), dict) for name in ('event', 'outcome', 'control', 'costs', 'validation_scheme')):
+        return errors + ["Event, outcome, comparison, costs and validation must be structured objects."]
+    if not isinstance(spec.conditions, (tuple, list)) or any(not isinstance(c, dict) for c in spec.conditions):
+        return errors + ["Conditions must be a list of field/operator/value objects; clarify the proposal before freezing."]
     if module:
         errors.extend(module.validate(spec))
     for condition in spec.conditions:
         if not condition.get("field") or str(condition.get("operator") or "").lower() not in supported_operators:
             errors.append("Every condition requires an available field and supported comparison operator.")
+        if "value" not in condition:
+            errors.append("Every condition requires an explicit comparison value.")
     if (module is None or module.execution_mode != "prospective") and not spec.outcome.get("horizon_bars"):
         errors.append("The outcome must define a positive time horizon.")
     if module and module.execution_mode == "historical":
@@ -462,9 +468,11 @@ def study_verdict(summary: dict[str, Any], spec: StudySpecification) -> tuple[st
                 positive += 1
         if positive * 2 <= len(folds):
             return "Weak evidence", "Stop or redesign", "The apparent advantage did not repeat across most later time periods."
+    if summary.get("exposure_blockers"):
+        return "Weak evidence", "Redesign on fresh data", "This period was already inspected in related research. It cannot be called untouched confirmation."
     prospective = summary.get("prospective") or {}
-    if int(prospective.get("events") or 0) >= spec.minimum_events and float(prospective.get("average_net_return") or 0) > 0:
-        return "Prospectively supported", "Keep live validation", "The frozen relationship remained positive in sufficient live paper evidence."
+    if prospective:
+        return "Weak evidence", "Review a forward contract", "Live paper averages alone cannot confirm this relationship. Use a frozen comparison with controls, a useful difference, missing-data checks and a scheduled decision."
     return "Promising but unconfirmed", "Begin live validation", "The setup beat its control in untouched history but still needs live paper evidence."
 
 
@@ -601,6 +609,14 @@ def record_live_signal(specification_id: int, signal_key: str, source: str,
     missing = sorted(required.difference(payload))
     if missing:
         raise ValueError("Missing live paper fields: " + ", ".join(missing))
+    try:
+        signal_time, expires_time = pd.Timestamp(payload['signal_at']), pd.Timestamp(payload['expires_at'])
+        valid_times = signal_time.tzinfo is not None and expires_time.tzinfo is not None and expires_time > signal_time
+        prices = [float(payload[k]) for k in ('entry','stop','target')]
+    except (ValueError,TypeError):
+        raise ValueError('Paper entries require valid timezone-aware timestamps and positive prices.') from None
+    if not valid_times or not all(np.isfinite(p) and p>0 for p in prices) or payload['direction'] not in {'long','short'}:
+        raise ValueError('Paper entries require an expiry after entry, positive prices and a long/short direction.')
     if latest_state(specification_id) != "Live validation":
         raise ValueError("The frozen study has not been approved for live validation.")
     init_workflow_db()
@@ -622,11 +638,25 @@ def append_live_outcome(specification_id: int, signal_key: str, source: str,
     init_workflow_db()
     with journal._connect() as conn:
         signal = conn.execute(
-            """SELECT 1 FROM live_validation_events WHERE specification_id=? AND signal_key=?
+            """SELECT payload_json FROM live_validation_events WHERE specification_id=? AND signal_key=?
                AND event_type='Signal recorded' AND source=?""", (specification_id, signal_key, source)
         ).fetchone()
         if not signal:
             raise ValueError("The original live paper signal was not found.")
+        definition = json.loads(signal[0])
+        if outcome.get("exit_at") is not None:
+            try:
+                exit_at = pd.Timestamp(outcome["exit_at"])
+            except (TypeError,ValueError):
+                raise ValueError('The exit requires a valid timezone-aware timestamp.') from None
+            if exit_at.tzinfo is None or pd.isna(exit_at):
+                raise ValueError('The exit requires a valid timezone-aware timestamp.')
+            if not pd.Timestamp(definition["signal_at"]) <= exit_at <= pd.Timestamp(definition["expires_at"]):
+                raise ValueError("An outcome cannot use a price outside the declared signal interval.")
+        elif outcome.get("net_return") is not None:
+            raise ValueError("A measured return requires an in-window exit timestamp.")
+        if outcome.get('net_return') is not None and not np.isfinite(float(outcome['net_return'])):
+            raise ValueError('A measured return must be finite; missing is not zero.')
         cursor = conn.execute(
             """INSERT INTO live_validation_events
                (created_at,specification_id,signal_key,event_type,source,payload_json)
@@ -680,10 +710,10 @@ def start_historical_job(specification_id: int) -> tuple[bool, str]:
             "SELECT id,pid FROM workflow_jobs WHERE specification_id=? AND status IN ('Queued','Running') ORDER BY id DESC LIMIT 1",
             (int(specification_id),)).fetchone()
         if active and active["pid"]:
-            try:
-                os.kill(int(active["pid"]), 0)
+            from research_service import _pid_alive
+            if _pid_alive(int(active["pid"])):
                 return False, "Historical research is already running for this frozen version."
-            except OSError:
+            else:
                 conn.execute("UPDATE workflow_jobs SET status='Interrupted',updated_at=?,message=? WHERE id=?",
                              (datetime.now(timezone.utc).isoformat(), "The worker process ended before recording a result.", int(active["id"])))
         now = datetime.now(timezone.utc).isoformat()

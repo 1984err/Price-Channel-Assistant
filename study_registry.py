@@ -36,6 +36,35 @@ UNAVAILABLE_CATALOG = {
 STATUS_ORDER = {"Primary lead": 0, "Prospective": 1, "Validating": 2,
                 "Preliminary": 3, "Needs capability": 4, "Retired": 5}
 
+BUILTIN_RETIREMENTS = {
+    "vwap-return-zone": "Ended during the research-workspace rebuild: the forward test lacks a matched ordinary-price comparison and reliable gap handling. Existing observations are exploratory, not confirmation of a VWAP advantage.",
+    "channel-incremental-value": "Ended before its planned evidence minimum during the research-workspace rebuild. Early matched results were unfavorable; the incomplete test does not establish that channels have no value. Further collection is not a current research priority.",
+}
+
+
+def builtin_collection_enabled(study_key: str) -> bool:
+    """The retired built-in versions cannot resume through collector startup."""
+    return study_key not in BUILTIN_RETIREMENTS
+
+
+def retire_builtin_studies() -> dict[str, int]:
+    """Apply the user-authorized retirement, without inventing missing outcomes."""
+    init_db()
+    now = datetime.now(timezone.utc).isoformat()
+    with journal._connect() as conn:
+        for key, reason in BUILTIN_RETIREMENTS.items():
+            conn.execute(
+                "UPDATE research_study_registry SET status='Retired',notes=?,updated_at=? WHERE study_key=?",
+                (reason, now, key),
+            )
+        unresolved = conn.execute(
+            """UPDATE vwap_zone_events SET status='discontinued',
+               result='Unresolved at study retirement',resolved_at=?
+               WHERE study_version='frozen-vwap-zone-v1-prospective'
+               AND status IN ('watching_zone','in_zone')""", (now,),
+        ).rowcount
+    return {"retired_studies": len(BUILTIN_RETIREMENTS), "unresolved_vwap_events_closed": unresolved}
+
 
 def available_market_catalog() -> list[dict[str, Any]]:
     """Return the collector's current API snapshot without blocking page navigation."""
@@ -107,20 +136,18 @@ def init_db() -> None:
         builtins = (
             ("vwap-return-zone", "VWAP Return Zone",
              "Deep 15-minute excursions below a frozen lower VWAP band may offer positive mean-reversion expectancy when risk and partial exits are controlled.",
-             "frozen_vwap_zone", "Primary lead", "pages/VWAP_Return_Zone.py",
-             "Historical lead passed a chronological holdout; prospective collection is active."),
+             "frozen_vwap_zone", "Retired", "pages/VWAP_Return_Zone.py",
+             BUILTIN_RETIREMENTS["vwap-return-zone"]),
             ("channel-incremental-value", "Channel Incremental Value",
              "Mechanically detected channel contacts may add recovery information beyond matched ordinary-price behavior.",
-             "channel_reaction", "Validating", "pages/Secondary_Research.py",
-             "Retained as a controlled secondary experiment; geometry is not a trade filter."),
+             "channel_reaction", "Retired", "pages/Secondary_Research.py",
+             BUILTIN_RETIREMENTS["channel-incremental-value"]),
         )
         for key, name, thesis, engine, status, page, notes in builtins:
             conn.execute(
                 """INSERT INTO research_study_registry
                    (study_key,name,thesis,engine,status,created_at,updated_at,page_path,notes)
-                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(study_key) DO UPDATE SET
-                   name=excluded.name,thesis=excluded.thesis,engine=excluded.engine,
-                   updated_at=excluded.updated_at,page_path=excluded.page_path,notes=excluded.notes""",
+                   VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(study_key) DO NOTHING""",
                 (key, name, thesis, engine, status, now, now, page, notes),
             )
 
@@ -207,6 +234,7 @@ def proposals_frame(limit: int = 50) -> pd.DataFrame:
 def proposal_specification(proposal_id: int):
     """Translate Hermes's structured proposal into a deterministically validated draft."""
     from quant_workflow import StudySpecification
+    from proposal_conversion import normalize_conditions
 
     init_db()
     with journal._connect() as conn:
@@ -233,11 +261,15 @@ def proposal_specification(proposal_id: int):
         family_key=str(definition.get("family_key") or key), thesis=str(critique.get("falsifiable_thesis") or proposal["thesis"]),
         engine=str(proposal["supported_engine"]), markets=markets,
         timeframe=str(proposal["requested_timeframe"]), event=dict(definition.get("event") or {}),
-        conditions=tuple(definition.get("conditions") or []), outcome=dict(definition.get("outcome") or {}),
+        conditions=normalize_conditions(definition.get("conditions")), outcome=dict(definition.get("outcome") or {}),
         control=dict(definition.get("control") or {}), costs=dict(definition.get("costs") or {}),
-        discovery_fraction=float(definition.get("discovery_fraction") or .67),
-        minimum_events=int(definition.get("minimum_events") or 100),
-        minimum_market_days=int(definition.get("minimum_market_days") or 20),
-        maximum_family_tests=int(definition.get("maximum_family_tests") or 12),
+        discovery_fraction=float(definition.get("discovery_fraction", .67)),
+        minimum_events=int(definition.get("minimum_events", 100)),
+        minimum_market_days=int(definition.get("minimum_market_days", 20)),
+        maximum_family_tests=int(definition.get("maximum_family_tests", 12)),
         stopping_rules=dict(definition.get("stopping_rules") or {}),
+        independent_evidence_unit=definition.get("independent_evidence_unit", "asset_class_time_block"),
+        cluster_window=definition.get("cluster_window", "4h"),
+        missing_data_policy=definition.get("missing_data_policy", "reject_event"),
+        validation_scheme=definition.get("validation_scheme", {"method": "anchored_walk_forward", "folds": 3, "embargo_bars": 1}),
     )

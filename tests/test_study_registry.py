@@ -17,7 +17,7 @@ def test_builtin_studies_are_registered(monkeypatch, tmp_path):
     })
     studies = study_registry.studies_frame()
     assert set(studies.study_key) == {"vwap-return-zone", "channel-incremental-value"}
-    assert studies.iloc[0].status == "Primary lead"
+    assert set(studies.status) == {"Retired"}
 
 
 def test_thesis_review_is_saved_without_starting_a_study(monkeypatch, tmp_path):

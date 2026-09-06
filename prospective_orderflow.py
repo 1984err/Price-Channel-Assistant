@@ -207,7 +207,7 @@ def observe_market(specification_id: int, market: str, now: datetime | None = No
     control_opened = moment.replace(minute=(moment.minute // 15) * 15, second=0, microsecond=0)
     sequence_active = mode == "arm_then_confirm" and armed is not None
     if not true_now and not sequence_active and not _recent_event(specification_id, market, "Control", control_opened):
-        created += int(_open_event(specification_id, market, "Control", control_opened,
+        created += int(_open_event(specification_id, market, "Control", moment,
                                    _direction(str(spec.event["trade_direction"]), value),
                                    price, value, features, horizon) is not None)
     return created
@@ -236,17 +236,25 @@ def resolve_open_events(now: datetime | None = None) -> int:
     feature_cache: dict[str, dict[str, Any]] = {}
     for row in rows:
         market = str(row["market"])
+        due = datetime.fromisoformat(str(row['due_at']))
+        if moment > due:
+            _close_with_in_window_evidence(row, moment)
+            completed += 1
+            continue
         if market not in feature_cache:
             feature_cache[market] = orderflow_features(market)
         features = feature_cache[market]
         price = features.get("orderflow_mid_price")
         age_value = features.get("orderflow_stream_age_seconds")
         age = float(age_value) if age_value is not None else math.inf
-        if price is None or age > 10:
+        if price is None or not math.isfinite(float(price)) or float(price) <= 0 or age > 10:
+            if moment == due:
+                _close_with_in_window_evidence(row, moment)
+                completed += 1
             continue
         direction = 1 if row["direction"] == "long" else -1
         return_bps = (float(price) / float(row["entry_price"]) - 1) * 10_000 * direction
-        final = int(moment >= datetime.fromisoformat(str(row["due_at"])))
+        final = int(moment == due)
         with journal._connect() as conn:
             conn.execute(
                 """INSERT OR IGNORE INTO prospective_flow_observations
@@ -255,10 +263,36 @@ def resolve_open_events(now: datetime | None = None) -> int:
                 (moment.isoformat(), int(row["id"]), moment.isoformat(), float(price), return_bps, final, "{}"),
             )
         if final:
-            from phase0_maintenance import summarize_completed_event
-            summarize_completed_event(int(row["id"]))
+            _close_with_in_window_evidence(row, moment)
         completed += final
     return completed
+
+
+def _close_with_in_window_evidence(event, moment):
+    """Legacy observations are descriptive; a later live quote is never an exit."""
+    due = datetime.fromisoformat(event['due_at'])
+    opened = datetime.fromisoformat(event['opened_at'])
+    with journal._connect() as conn:
+        rows = conn.execute('''SELECT * FROM prospective_flow_observations WHERE event_id=?
+            AND observed_at>=? AND observed_at<=? ORDER BY observed_at''',
+            (event['id'],event['opened_at'],event['due_at'])).fetchall()
+        times = [opened] + [datetime.fromisoformat(r['observed_at']) for r in rows]
+        valid = bool(rows and (due-times[-1]).total_seconds() <= 30 and
+                     all((b-a).total_seconds() <= 60 for a,b in zip(times,times[1:])))
+        final = float(rows[-1]['directional_return_bps']) if valid else None
+        values = [float(r['directional_return_bps']) for r in rows]
+        path = [{'status':'Measured' if valid else 'Unresolved',
+                 'reason':'Last in-window observation within 30 seconds, with no gap over 60 seconds.' if valid else
+                 'We do not know how this event ended. Later prices cannot resolve the missing in-window path.',
+                 'observations':[dict(r) for r in rows]}]
+        conn.execute('''INSERT OR IGNORE INTO prospective_flow_event_summaries
+            (event_id,summarized_at,observation_count,first_observed_at,last_observed_at,first_price,last_price,
+             best_move_bps,worst_move_bps,final_return_bps,completed,path_json)
+            VALUES(?,?,?,?,?,?,?,?,?,?,1,?)''',
+            (event['id'],moment.isoformat(),len(rows),rows[0]['observed_at'] if rows else None,
+             rows[-1]['observed_at'] if rows else None,rows[0]['price'] if rows else None,rows[-1]['price'] if rows else None,
+             max(values) if values else None,min(values) if values else None,final,json.dumps(path)))
+        conn.execute('DELETE FROM prospective_flow_observations WHERE event_id=?',(event['id'],))
 
 
 def collection_frame(specification_id: int) -> pd.DataFrame:
@@ -290,6 +324,7 @@ def collection_summary(specification_id: int) -> dict[str, Any]:
                 "median_return_bps": float(returns.median()) if len(returns) else None,
                 "market_days": int(days)}
     return {"total_events": int(len(frame)), "completed_events": int(len(done)),
+            "unresolved_events": int(done.final_return_bps.isna().sum()) if len(done) else 0,
             "baseline": stats("Baseline"), "trigger": stats("Trigger"), "control": stats("Control")}
 
 

@@ -39,15 +39,17 @@ def _get(path: str, params: dict[str, Any] | None = None) -> Any:
         # Official allowance is 40 calls/minute. Stay below it.
         _NEXT_REQUEST_AT = time.monotonic() + 1.6
     response = _SESSION.get(
-        f"{BASE_URL}/{path}", params=params, headers={"api_key": key}, timeout=20,
+        f"{BASE_URL}/{path}", params=params, headers={"api_key": key}, timeout=20, allow_redirects=False,
     )
     if response.status_code == 429:
         retry = max(float(response.headers.get("Retry-After", "2")), 1.0)
         time.sleep(retry)
         response = _SESSION.get(
-            f"{BASE_URL}/{path}", params=params, headers={"api_key": key}, timeout=20,
+            f"{BASE_URL}/{path}", params=params, headers={"api_key": key}, timeout=20, allow_redirects=False,
         )
     response.raise_for_status()
+    if response.status_code != 200:
+        raise requests.RequestException("Unexpected Coinalyze response")
     return response.json()
 
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sqlite3
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -35,6 +36,25 @@ def _legacy_startup_file() -> Path:
 
 
 def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    if os.name == "nt":
+        # os.kill(pid, 0) is not a harmless POSIX probe on Windows.
+        import ctypes
+        from ctypes import wintypes
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel.OpenProcess.restype = wintypes.HANDLE
+        kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+        handle = kernel.OpenProcess(0x1000, False, pid)
+        if not handle:
+            return False
+        try:
+            code = wintypes.DWORD()
+            return bool(kernel.GetExitCodeProcess(handle, ctypes.byref(code)) and code.value == 259)
+        finally:
+            kernel.CloseHandle(handle)
     try:
         os.kill(pid, 0)
         return True
@@ -61,11 +81,20 @@ def service_status() -> dict:
         scanned = datetime.fromisoformat(str(heartbeat.get("last_scan")))
         if scanned.tzinfo is None:
             scanned = scanned.replace(tzinfo=timezone.utc)
-        heartbeat_fresh = (datetime.now(timezone.utc) - scanned).total_seconds() < 15 * 60
+        heartbeat_fresh = 0 <= (datetime.now(timezone.utc) - scanned).total_seconds() < 15 * 60
     except (TypeError, ValueError):
         pass
-    running = bool(pid and (_pid_alive(pid) or heartbeat_fresh))
+    running = bool(pid and _pid_alive(pid))
     paused = PAUSED_FILE.exists()
+    connections = {}
+    if DATABASE_FILE.exists():
+        try:
+            with sqlite3.connect(DATABASE_FILE.as_uri() + "?mode=ro", uri=True) as conn:
+                for source, last, interval in conn.execute("SELECT source,last_heartbeat_at,expected_interval_seconds FROM source_collection_state"):
+                    age = (datetime.now(timezone.utc) - datetime.fromisoformat(last)).total_seconds()
+                    connections[source] = 0 <= age <= float(interval) * 2.5
+        except (sqlite3.Error, ValueError, TypeError):
+            pass
     study_version = heartbeat.get("study_version")
     if not study_version:
         try:
@@ -74,17 +103,18 @@ def service_status() -> dict:
             pass
     return {
         "running": running,
-        "healthy": bool(running and heartbeat_fresh and not paused),
+        "healthy": bool(running and heartbeat_fresh and not paused and not heartbeat.get("last_error")),
+        "heartbeat_fresh": heartbeat_fresh,
         "pid": pid if running else None,
         "paused": paused,
         "last_scan": heartbeat.get("last_scan"),
         "markets": heartbeat.get("markets"),
         "last_error": heartbeat.get("last_error"),
         "study_version": study_version,
-        "orderflow_connected": heartbeat.get("orderflow_connected"),
+        "orderflow_connected": bool(running and heartbeat_fresh and not paused and heartbeat.get("orderflow_connected") and connections.get("hyperliquid_ws")),
         "orderflow_error": heartbeat.get("orderflow_error"),
-        "binance_spot_connected": heartbeat.get("binance_spot_connected"),
-        "binance_futures_connected": heartbeat.get("binance_futures_connected"),
+        "binance_spot_connected": bool(running and heartbeat_fresh and not paused and heartbeat.get("binance_spot_connected") and connections.get("binance_spot_ws")),
+        "binance_futures_connected": bool(running and heartbeat_fresh and not paused and heartbeat.get("binance_futures_connected") and connections.get("binance_futures_ws")),
         "binance_spot_error": heartbeat.get("binance_spot_error"),
         "binance_futures_error": heartbeat.get("binance_futures_error"),
         "binance_aligned_markets": heartbeat.get("binance_aligned_markets"),

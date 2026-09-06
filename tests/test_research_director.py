@@ -36,6 +36,11 @@ def test_manual_review_is_persisted_without_mutating_research(monkeypatch, tmp_p
 def test_study_reviews_keep_separate_memory(monkeypatch, tmp_path: Path):
     monkeypatch.setattr(journal, "DATA_DIR", tmp_path)
     monkeypatch.setattr(journal, "DB_PATH", tmp_path / "scoped-director.db")
+    # This memory-isolation fixture represents active studies before retirement.
+    from study_registry import init_db
+    init_db()
+    with journal._connect() as conn:
+        conn.execute("UPDATE research_study_registry SET status='Validating'")
     monkeypatch.setattr(research_director, "service_status", lambda: {
         "running": True, "last_error": None, "last_scan": None, "markets": 0,
     })

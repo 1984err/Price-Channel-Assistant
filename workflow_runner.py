@@ -14,6 +14,7 @@ from study_registry import available_market_catalog
 from research_templates import add_research_features
 from taxonomy import asset_class
 from study_modules import get_study_module
+import research_exposure
 from discovery_search import save_discovery_artifact
 
 
@@ -92,6 +93,11 @@ def run(specification_id: int) -> dict:
         append_state(specification_id, "Data blocked", " ".join(readiness["blockers"]))
         return result
     result = module.run_historical(spec, frames)
+    # Inspect prior exposure before recording this run's viewed interval. Checking
+    # all fetched data is conservative: a renamed study cannot recycle a holdout.
+    period = readiness['period']
+    result['exposure_blockers'] = research_exposure.overlaps(list(frames), period['start'], period['end'])
+    research_exposure.record(list(frames),period['start'],period['end'],'Historical research',specification_id)
     discovery_records = result.pop("_discovery_records", [])
     cutoff = (result.get("temporal_integrity") or {}).get("cutoff")
     artifact = save_discovery_artifact(specification_id, spec, discovery_records, cutoff)

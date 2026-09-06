@@ -1,46 +1,25 @@
-# Strategy Designer
+# Research workspace
 
-Strategy Designer is a local research assistant for testing trading ideas. It helps answer a narrower and more useful question than “find me a strategy”:
+A neutral workspace for market questions: clarify an observation, explore available data, and decide whether fresh testing is worthwhile. Strategy research is optional. A positive average or an unclear result should not be mistaken for a reliable finding.
 
-> Does this clearly defined idea show evidence of an advantage after costs, ordinary-market comparison, later-period testing, and live paper observation—or should we stop studying it?
+The question workflow, frozen forward tests and searchable research library are implemented. Local rebuild reports and handoff notes are excluded from Git because they contain actual research records and machine details.
 
-It does not place trades, connect a wallet, or promise an edge.
+## Four places to work
 
-## What the app does
+- **Ask & Explore** is the landing page. Save questions, clarify measurements, and run descriptive local-data explorations. Hermes is optional and manual. The old `/Ask_Explore` bookmark still works.
+- **Forward Tests** reviews and freezes behavior contracts, collects fresh matched comparisons, explains uncertainty and missingness, and makes one scheduled decision. Insufficient pilot history produces a calibration run that cannot confirm the relationship.
+- **Research Library** searches saved questions, explorations, forward tests, archived studies, frozen legacy definitions and unfrozen proposals. Records retain their evidence type, limitations and lifecycle reason. A distinct follow-up links back to its source without reusing old evidence as untouched confirmation.
+- **Data & Settings** shows collection health, coverage, storage, source connections and operational controls.
 
-1. You describe a measurable thesis in ordinary language.
-2. Hermes critiques the idea like a skeptical research committee. It may reject the idea, identify missing data, or map it to an executable study module.
-3. The deterministic validator checks the proposed event, outcome, control, costs, evidence minimum, and search budget. AI cannot bypass these rules.
-4. You freeze the definition. Any material change creates a new permanent version.
-5. Supported studies run with chronological validation, matched controls, modeled costs, conservative candle sequencing, and correlated-market adjustment.
-6. The research board gives a plain-language result: stop, redesign, keep collecting, or begin automatic paper validation.
-7. Hermes can later review new evidence for one selected study. It remains advisory and cannot change code, alerts, or study state.
+VWAP and channel pages have been replaced by library records. Their old bookmarks open the corresponding record, without retired study controls. Useful observations remain; neither retirement nor stopping early is treated as proof that a relationship failed. The library also links to the older study workshop and saved AI reviews as secondary tools. Those pages are not part of the main navigation.
 
-Historical simulations are filters for weak ideas, not real fills. A study must survive later untouched evidence before it can enter live paper validation.
+Nothing about opening the workspace, browsing the library or making a follow-up starts an AI call or a forward test. Shared background collection runs independently and is controlled in Data & Settings. The app does not place trades, connect a wallet or promise profits.
 
-## Pages
+## Interpreting results
 
-- **Research board** — the current answer, evidence, comparison, stability, and next decision for every study.
-- **Create a study** — thesis critique, frozen definitions, controlled discovery, historical results, paper validation, and study-specific Telegram controls.
-- **VWAP return zone** — the preserved specialized VWAP excursion study.
-- **Channel study** — the preserved channel-versus-ordinary-price experiment. Channel geometry is measured, not assumed to create an advantage.
-- **AI research inbox** — manual, study-specific Hermes reviews with prior memo memory.
-- **Settings** — collector health, data quality, storage, public-data connections, Telegram credentials, and migration integrity.
+Exploration describes viewed data. A behavior test compares sampled price changes with ordinary periods under a frozen definition; it does not model fills or profitability. Missing data remains missing, and later prices cannot repair expired outcomes. A final range can support a useful difference, rule out the chosen useful improvement, or remain inconclusive. Statistical assumptions and the actual amount of evidence still matter.
 
-## Research standard
-
-Every reusable study must define these items before results are evaluated:
-
-- the event and trade direction;
-- the outcome horizon, target, and stop;
-- fees, slippage, and any carry;
-- a behavior-specific ordinary-market control;
-- minimum events and market days;
-- chronological discovery and untouched validation periods;
-- an independent evidence unit that prevents one broad market move from counting as many separate confirmations;
-- a fixed experiment-family search budget and stopping rules.
-
-The final report uses four evidence levels: **no evidence**, **weak evidence**, **promising but unconfirmed**, or **prospectively supported**. Favorable results never overwrite stopped or failed versions.
+The legacy trading workshop retains its separate requirements for explicit entries, stops, targets, fees, slippage, carry, controls, chronological validation, independence and search budgets. Its old reports are historical context; a positive live-paper average alone can no longer promote a study.
 
 ## Supported study structures
 
@@ -65,12 +44,20 @@ The shared collector records:
 - Hyperliquid candles, market universe, liquidity, funding, open interest, oracle basis, trades, spread, visible depth, and book imbalance;
 - Binance spot and USD-M futures public streams where an exact symbol mapping exists;
 - synchronized 30-second cross-exchange buckets with source timestamps, latency, and alignment validity;
-- compact prospective VWAP, channel, order-flow, and paper-validation outcomes;
+- compact outcomes for eligible active user studies; the retired built-in VWAP and channel studies stay stopped;
 - optional Coinalyze derivatives evidence when a key is supplied.
+
+Daily context adds free DefiLlama USD stablecoin supply, official Treasury 2-year/10-year yields, the New York Fed effective federal funds rate, and Xoomar BTC/ETH ETF holdings-based estimates. ETF estimates cover only some funds and several fund series are stale. They are separate from reported ETF net flows and do not represent all institutional activity. Settings shows each fund's latest date and supports reported-flow CSV imports with provenance. No paid subscription is required for these integrations.
+
+With `CRYPTODATA_API_KEY` configured, the collector also stores BTC/ETH latest ETF report snapshots every six hours and market/BTC volatility daily. The tested free plan provides these endpoints. ETF `time` is not a verified trading date, so our capture date and the provider timestamp are stored separately and repeated snapshots are never summed as daily flows. The app does not infer that an unchanged report means zero flow. Missing volatility remains missing; the free volatility endpoint supplies BTC-specific and market-wide values, not ETH-specific implied volatility.
+
+The separate `data/context.db` keeps first-capture timestamps and append-only revisions. Historical measurements downloaded today are not treated as information available to an earlier forward test. Missing values remain missing. Exploration and forward-test consumers must use the availability-aware query interface when those workflows are built.
 
 Compressed Parquet stores shared market measurements once. SQLite stores study definitions, lifecycle decisions, evidence references, compact outcomes, alerts, and AI memos. Missing or misaligned intervals are recorded and cannot silently count as valid evidence.
 
-The default storage limit is 10 GB with 180-day retention for shared snapshot partitions. Permanent study definitions and compact outcomes remain. Earlier failed and superseded evidence is catalogued as archived rather than deleted.
+Default operating budgets are 10 GiB overall, 4 GiB for raw Parquet snapshots, and 256 MiB for contextual data. Raw snapshots expire after 45 days; raw-budget pressure can remove older unpinned partitions sooner while retaining the most recent two days. Available normalized fields are summarized before removal. Explicitly pinned raw partitions, study definitions and compact outcomes remain. These summaries cannot reconstruct full order flow. Future forward-test workflows must register their evidence pins. Budgets check writes and are not filesystem quotas; temporary files and one in-flight write can exceed the nominal limits.
+
+Settings distinguishes live process status, completed-scan freshness, individual source freshness, and expected-versus-received observation slots. Coverage begins when the updated collector first records expectations and includes later outages. Hourly storage samples include SQLite, Parquet and context; growth estimates require at least 24 hours. The Windows supervisor restarts an exited collector and restarts its child process tree after 20 minutes without scan progress.
 
 ## Alerts and paper validation
 
@@ -113,6 +100,7 @@ Useful settings:
 
 ```env
 COINALYZE_API_KEY=
+CRYPTODATA_API_KEY=
 TELEGRAM_BOT_TOKEN=
 TELEGRAM_CHAT_ID=
 RESEARCH_MARKETS=
@@ -124,10 +112,12 @@ SECONDARY_RESEARCH_SECONDS=3600
 CANONICAL_FLOW_SECONDS=30
 CROSS_EXCHANGE_MAX_SKEW_SECONDS=10
 RESEARCH_STORAGE_CAP_GB=10
-RESEARCH_RETENTION_DAYS=180
+RESEARCH_RAW_RETENTION_DAYS=45
+RESEARCH_RAW_STORAGE_CAP_GB=4
+CONTEXT_STORAGE_CAP_MB=256
 ```
 
-Leaving `RESEARCH_MARKETS` blank uses the current high-volume eligible Hyperliquid universe.
+Leaving `RESEARCH_MARKETS` blank selects the high-volume eligible Hyperliquid universe at startup. Restart collection to refresh membership; subscriptions and coverage expectations remain consistent during a run. `RESEARCH_RETENTION_DAYS` is superseded by `RESEARCH_RAW_RETENTION_DAYS`.
 
 ## Important limitations
 

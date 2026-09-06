@@ -12,24 +12,17 @@ from telegram_alerts import credentials, save_credentials
 from canonical_store import (cross_exchange_status, data_quality_frame, storage_status,
                              symbol_mapping_frame)
 from system_audit import finalization_report
+from collection_health import coverage_frame, source_freshness, growth_summary
+from context_data import status_frame as context_status, import_etf_csv, series_status_frame, cryptodata_key
 
 
 st.set_page_config(page_title="Settings · Strategy Designer", page_icon="SD", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
-[data-testid="stSidebar"]{border-right:1px solid #23263a}[data-testid="stSidebarNav"]{display:none}
+[data-testid="stSidebar"]{border-right:1px solid #23263a}
 </style>""", unsafe_allow_html=True)
 
-with st.sidebar:
-    st.image("assets/strategy-designer-logo.png", width="stretch")
-    st.page_link("app.py", label="Research board", icon="🏆")
-    st.page_link("pages/New_Study.py", label="Create a study", icon="🧪")
-    st.page_link("pages/VWAP_Return_Zone.py", label="VWAP return zone", icon="🧲")
-    st.page_link("pages/Secondary_Research.py", label="Channel study", icon="📐")
-    st.page_link("pages/Research_Inbox.py", label="AI research inbox", icon="🧠")
-    st.page_link("pages/Settings.py", label="Settings", icon="⚙️")
-
-st.title("Settings")
+st.title("Data & Settings")
 st.caption("Collector, alert and local data-connection controls.")
 
 status = service_status()
@@ -38,7 +31,7 @@ collector_label = "Running" if status.get("healthy") else "Needs attention" if s
 one.metric("Collector", collector_label)
 two.metric("Markets", status.get("markets") or 0)
 two.caption("Current volume-ranked research universe")
-three.metric("Order flow", "Connected" if status.get("orderflow_connected") else "Reconnecting")
+three.metric("Order flow", "Connected" if status.get("orderflow_connected") else "Not current")
 database_mb = float(status.get("database_bytes") or 0) / (1024 * 1024)
 four.metric("Research storage", f"{database_mb:,.0f} MB")
 four.caption("Local database; compact event records are kept permanently")
@@ -77,6 +70,22 @@ b.metric("Compressed market data", f"{parquet_mb:,.1f} MB")
 c.metric("Storage budget", f"{total_gb:.2f} of {cap_gb:.0f} GB")
 st.progress(min(1.0, storage["percent_used"] / 100), text=f"{storage['percent_used']:.1f}% of the local research limit used")
 st.caption("Market measurements are stored once in compressed Parquet and referenced by studies. Missing intervals are recorded rather than silently treated as valid evidence.")
+st.caption("Raw snapshots: 45-day default retention and a separate 4 GiB budget. Compact context: 256 MiB budget with retained revisions. Expired raw partitions are summarized before removal; pinned research evidence is retained.")
+growth = growth_summary()
+if growth["daily_growth_bytes"] is None:
+    st.info(f"Measuring storage growth: {growth['measured_hours']:.0f} hours recorded. A daily estimate needs at least 24 hours.")
+else:
+    st.caption(f"Measured net storage growth: {growth['daily_growth_bytes']/1024**2:+.1f} MiB/day, including SQLite and contextual data.")
+freshness = source_freshness()
+if not freshness.empty:
+    st.dataframe(freshness, hide_index=True, width="stretch")
+with st.expander("Expected versus received observations — last 24 hours"):
+    coverage = coverage_frame()
+    if coverage.empty:
+        st.info("Coverage denominators begin when the updated collector starts. Earlier uptime is not reconstructed.")
+    else:
+        st.dataframe(coverage, hide_index=True, width="stretch")
+        st.caption("Coverage counts expected time slots, including outages. This differs from alignment among observations that arrived.")
 gaps = data_quality_frame(20)
 if gaps.empty:
     st.success("No canonical collection gaps have been recorded.")
@@ -91,8 +100,8 @@ else:
 
 st.subheader("Cross-exchange evidence")
 alignment = cross_exchange_status(24)
-spot_state = "Connected" if status.get("binance_spot_connected") else "Reconnecting"
-futures_state = "Connected" if status.get("binance_futures_connected") else "Reconnecting"
+spot_state = "Connected" if status.get("binance_spot_connected") else "Not current"
+futures_state = "Connected" if status.get("binance_futures_connected") else "Not current"
 left, middle, right, newest = st.columns(4)
 left.metric("Binance spot", spot_state)
 middle.metric("Binance futures", futures_state)
@@ -125,6 +134,38 @@ with st.expander("Verified market mappings"):
         st.write("No exact Binance spot/futures matches are active yet.")
     else:
         st.dataframe(mappings, hide_index=True, width="stretch")
+
+st.subheader("Daily research context")
+st.caption('CryptoDataAPI key: '+('configured' if cryptodata_key() else 'not configured')+'. ETF report snapshots are checked every six hours; volatility is captured daily.')
+with st.expander('CryptoDataAPI connection'):
+    with st.form('cryptodata_connection'):
+        new_key=st.text_input('Free API key',type='password',help='Stored in the local ignored .env file. Leave blank to keep the existing key.')
+        save_key=st.form_submit_button('Save provider key')
+    if save_key and new_key.strip():
+        save_secret('CRYPTODATA_API_KEY',new_key)
+        st.success('Key saved. Context collection reads it on its next scheduled check.')
+st.dataframe(context_status(), hide_index=True, width="stretch")
+st.info('CryptoDataAPI ETF records use our capture dates. Their trading dates are unverified, so the app keeps them as latest-report snapshots and does not sum repeated reports. Volatility values are provider-computed measurements, not forecasts of price direction.')
+st.caption("Historical dates describe the data. These feeds do not provide verified historical publication times, so tests can use values only after this app first captured them. Corrections are retained as new versions.")
+st.info("ETF holdings-based estimates have partial issuer coverage and are separate from reported ETF net flows. Neither measures all institutional activity. Farside's automated downloads are blocked; reported BTC/ETH flows can be imported below.")
+with st.expander("ETF coverage and latest date for each fund", expanded=True):
+    etf_series = series_status_frame("etf_holdings")
+    if not etf_series.empty:
+        st.dataframe(etf_series, hide_index=True, width="stretch")
+        stale_series = int((etf_series["Age in calendar days"] > 7).sum())
+        if stale_series:
+            st.warning(f"{stale_series} ETF series have no observation within seven calendar days. A successful API request does not make these series current.")
+with st.expander("Import reported BTC / ETH ETF flows"):
+    st.write("CSV columns: date, asset, fund, net_flow_usd. Use BTC or ETH; fund is a ticker or TOTAL. Values must be in USD, not millions. Optional published_at must include a timezone.")
+    st.download_button("Download CSV template", "date,asset,fund,net_flow_usd,published_at\n", "etf-flow-template.csv", "text/csv")
+    upload = st.file_uploader("ETF flow CSV", type=["csv"])
+    provenance = st.text_input("Source page URL", placeholder="https://...")
+    if st.button("Import ETF flow CSV", disabled=upload is None):
+        try:
+            added = import_etf_csv(upload.getvalue().decode("utf-8-sig"), provenance)
+            st.success(f"Saved {added} new values or revisions. Existing identical rows were skipped.")
+        except (ValueError, UnicodeError) as exc:
+            st.error(str(exc))
 
 st.subheader("Telegram")
 token, chat_id = credentials()

@@ -22,19 +22,11 @@ from study_notifications import (notification_enabled, set_notification_enabled,
 st.set_page_config(page_title="Create a Study · Strategy Designer", page_icon="SD", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
-[data-testid="stSidebar"]{border-right:1px solid #23263a}[data-testid="stSidebarNav"]{display:none}
+[data-testid="stSidebar"]{border-right:1px solid #23263a}
 </style>""", unsafe_allow_html=True)
 
-with st.sidebar:
-    st.image("assets/strategy-designer-logo.png", width="stretch")
-    st.page_link("app.py", label="Research board", icon="🏆")
-    st.page_link("pages/New_Study.py", label="Create a study", icon="🧪")
-    st.page_link("pages/VWAP_Return_Zone.py", label="VWAP return zone", icon="🧲")
-    st.page_link("pages/Secondary_Research.py", label="Channel study", icon="📐")
-    st.page_link("pages/Research_Inbox.py", label="AI research inbox", icon="🧠")
-    st.page_link("pages/Settings.py", label="Settings", icon="⚙️")
-
 st.title("Create a Study")
+st.page_link("pages/Research_Library.py", label="Back to Research Library", icon="📚")
 st.caption("State the market behavior you want challenged. A critique is not approval and never changes a live study.")
 
 @st.cache_data(ttl=600, show_spinner=False)
@@ -313,12 +305,17 @@ else:
                     if not open_signals.empty:
                         with st.form(f"paper-outcome-{row.id}"):
                             signal_key = st.selectbox("Open paper entry", open_signals.signal_key.tolist())
-                            outcome = st.selectbox("Outcome", ["Target", "Stop", "Expired", "Not filled"])
+                            outcome = st.selectbox("Outcome", ["Target", "Stop", "Expired", "Not filled", "Unresolved"])
+                            exit_at = st.text_input("Observed exit time (UTC ISO; must be inside the declared interval)")
                             net_return = st.number_input("Net return (decimal, for example 0.02 = 2%)", format="%.6f")
                             close_entry = st.form_submit_button("Record permanent outcome")
                         if close_entry:
                             source = str(open_signals[open_signals.signal_key.eq(signal_key)].iloc[0].source)
-                            append_live_outcome(int(row.id), signal_key, source,
-                                                {"result": outcome, "net_return": net_return})
-                            st.success("Paper outcome appended to the permanent study record.")
-                            st.rerun()
+                            try:
+                                append_live_outcome(int(row.id), signal_key, source,
+                                    {"result": outcome, "net_return": None if outcome in {'Not filled','Unresolved'} else net_return,
+                                     "exit_at": exit_at.strip() or None})
+                                st.success("Paper outcome appended to the permanent study record.")
+                                st.rerun()
+                            except ValueError as exc:
+                                st.error(str(exc))

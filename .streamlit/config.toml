@@ -13,9 +13,12 @@ font = "sans-serif"
 
 [server]
 headless = true
+address = "127.0.0.1"
+enableCORS = true
+enableXsrfProtection = true
 
 [browser]
 gatherUsageStats = false
 
 [client]
-showSidebarNavigation = false
+showSidebarNavigation = true

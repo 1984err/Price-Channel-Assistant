@@ -14,7 +14,7 @@ def _paper_summary(specification_id: int) -> dict[str, Any]:
     records = live_validation_frame(specification_id)
     if records.empty:
         return {"signals": 0, "completed": 0, "open": 0, "wins": 0,
-                "win_rate": None, "average_net_return": None, "market_days": 0}
+                "win_rate": None, "average_net_return": None, "market_days": 0, "measured":0,"unresolved":0}
     signals = records[(records.event_type == "Signal recorded") & (records.source == "automatic")].copy()
     outcomes = records[(records.event_type == "Outcome recorded") & (records.source == "automatic")].copy()
     parsed_outcomes = []
@@ -34,6 +34,7 @@ def _paper_summary(specification_id: int) -> dict[str, Any]:
             signal_days.append(stamp.date())
     return {
         "signals": int(len(signals)), "completed": int(len(completed_keys)),
+        "measured":int(len(returns)),"unresolved":int(len(completed_keys)-len(returns)),
         "open": int(len(set(signals.signal_key).difference(completed_keys))),
         "wins": int((returns > 0).sum()),
         "win_rate": None if returns.empty else float((returns > 0).mean()),
@@ -47,9 +48,11 @@ def _paper_text(summary: dict[str, Any]) -> str:
         return "No automatic paper signals have been recorded yet."
     if not summary["completed"]:
         return f"{summary['signals']} paper signal(s) recorded; {summary['open']} remain open."
-    return (f"{summary['completed']} completed paper signals · {summary['win_rate']:.0%} profitable · "
+    if summary['average_net_return'] is None:
+        return f"No measured paper outcomes. {summary['unresolved']} ended without a measured return; {summary['open']} remain open."
+    return (f"{summary['measured']} measured paper outcomes · {summary['win_rate']:.0%} positive · "
             f"{summary['average_net_return'] * 100:+.2f}% average after modeled costs · "
-            f"{summary['open']} open")
+            f"{summary['unresolved']} without measured returns · {summary['open']} open. Descriptive paper results; no forward confirmation claim.")
 
 
 def research_board_records() -> list[dict[str, Any]]:
@@ -61,7 +64,8 @@ def research_board_records() -> list[dict[str, Any]]:
         records.append({
             "key": row.study_key, "name": row.name, "kind": "Built-in research",
             "thesis": row.thesis, "state": row.status,
-            "answer": row.result, "evidence": row.evidence,
+            "answer": "Ended — no further observations" if row.status == "Retired" else row.result,
+            "evidence": row.evidence,
             "performance": "Not reported under the shared study standard",
             "comparison": "See the dedicated study report",
             "stability": "Still being measured prospectively",

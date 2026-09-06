@@ -89,6 +89,9 @@ def _price(value: float) -> str:
 
 def send_confirmed_lower_channels() -> int:
     """Send boundary observations without treating geometry as trade approval."""
+    from study_registry import builtin_collection_enabled
+    if not builtin_collection_enabled("channel-incremental-value"):
+        return 0
     token, chat_id = credentials()
     settings = alert_settings()
     if not token or not chat_id or not settings.get("enabled"):

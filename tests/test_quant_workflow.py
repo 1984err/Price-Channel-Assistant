@@ -58,7 +58,7 @@ def test_live_manual_and_automatic_records_remain_separate(monkeypatch, tmp_path
                "target": 102, "expires_at": "2026-01-01T04:00:00Z"}
     record_live_signal(spec_id, "automatic-1", "automatic", payload)
     record_live_signal(spec_id, "manual-1", "manual", payload)
-    append_live_outcome(spec_id, "automatic-1", "automatic", {"result": "Stop", "net_return": -.01})
+    append_live_outcome(spec_id, "automatic-1", "automatic", {"result": "Stop", "net_return": -.01, "exit_at":"2026-01-01T01:00:00Z"})
     frame = live_validation_frame(spec_id)
     assert set(frame.source) == {"automatic", "manual"}
     assert len(frame) == 3
@@ -74,6 +74,28 @@ def test_statistical_adjustment_and_plain_report():
     report = plain_language_report(summary, spec)
     assert report["How dependable is it?"] == "Promising but unconfirmed"
     assert "quant" not in " ".join(report.values()).lower()
+
+
+def test_positive_live_mean_cannot_promote_without_forward_contract():
+    from quant_workflow import study_verdict
+    summary={'validation':{'events':1000,'market_days':100,'average_net_return':.1,'adjusted_p_value':.001},
+             'control':{'average_net_return':0.},'prospective':{'events':10000,'average_net_return':.1}}
+    verdict,_,reason=study_verdict(summary,specification())
+    assert verdict=='Weak evidence' and 'averages alone' in reason
+    summary.pop('prospective'); summary['exposure_blockers']=[{'origin':'Related exploration'}]
+    assert 'already inspected' in study_verdict(summary,specification())[2]
+
+
+def test_manual_outcome_requires_an_in_window_timestamp(monkeypatch,tmp_path):
+    monkeypatch.setattr(journal,'DATA_DIR',tmp_path)
+    monkeypatch.setattr(journal,'DB_PATH',tmp_path/'expiry.db')
+    spec_id=save_frozen_specification(specification()); append_state(spec_id,'Live validation','Fixture')
+    record_live_signal(spec_id,'manual-expiry','manual',{'market':'BTC','timeframe':'15m','direction':'long',
+        'signal_at':'2026-01-01T00:00:00Z','expires_at':'2026-01-01T01:00:00Z','entry':100.,'stop':90.,'target':105.})
+    for outcome in ({'result':'Target','net_return':.05},
+                    {'result':'Target','net_return':.05,'exit_at':'2026-01-01T01:01:00Z'}):
+        with pytest.raises(ValueError): append_live_outcome(spec_id,'manual-expiry','manual',outcome)
+    append_live_outcome(spec_id,'manual-expiry','manual',{'result':'Unresolved','net_return':None})
 
 
 def test_experiment_ledger_rejects_duplicate_run(monkeypatch, tmp_path):

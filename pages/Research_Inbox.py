@@ -13,25 +13,15 @@ from quant_workflow import specifications_frame
 st.set_page_config(page_title="AI Research Inbox · Strategy Designer", page_icon="SD", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
-[data-testid="stSidebar"]{border-right:1px solid #23263a}[data-testid="stSidebarNav"]{display:none}
+[data-testid="stSidebar"]{border-right:1px solid #23263a}
 [data-testid="stMetric"]{background:#090b12;border:1px solid #252a3d;border-radius:14px;padding:14px}
 .panel{background:#080a10;border:1px solid #252a3d;border-radius:16px;padding:20px;margin:12px 0}
 .ready{border-left:5px solid #65f34f}.quiet{border-left:5px solid #37adff}
 .headline{font-size:1.25rem;font-weight:750;margin-bottom:6px}
 </style>""", unsafe_allow_html=True)
 
-with st.sidebar:
-    st.image("assets/strategy-designer-logo.png", width="stretch")
-    st.page_link("app.py", label="Research board", icon="🏆")
-    st.page_link("pages/New_Study.py", label="Create a study", icon="🧪")
-    st.page_link("pages/VWAP_Return_Zone.py", label="VWAP return zone", icon="🧲")
-    st.page_link("pages/Secondary_Research.py", label="Channel study", icon="📐")
-    st.page_link("pages/Research_Inbox.py", label="AI research inbox", icon="🧠")
-    st.page_link("pages/Settings.py", label="Settings", icon="⚙️")
-    st.divider()
-    st.caption("Hermes runs only after the manual review button is pressed. It has no authority to modify the application.")
-
 st.title("AI Research Inbox")
+st.page_link("pages/Research_Library.py", label="Back to Research Library", icon="📚")
 st.caption("Run a separate, evidence-scoped Hermes review for one study at a time.")
 
 registered = studies_frame()

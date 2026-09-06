@@ -97,6 +97,22 @@ def test_stopped_flow_study_does_not_keep_resolving(monkeypatch, tmp_path):
     assert flow.resolve_open_events(datetime(2026, 1, 1, tzinfo=timezone.utc)) == 0
 
 
+def test_late_orderflow_quote_cannot_resolve_missing_horizon(monkeypatch,tmp_path):
+    monkeypatch.setattr(journal,'DATA_DIR',tmp_path)
+    monkeypatch.setattr(journal,'DB_PATH',tmp_path/'late.db')
+    spec_id=save_frozen_specification(orderflow_spec()); flow.begin_collection(spec_id)
+    monkeypatch.setattr(flow,'orderflow_features',lambda market:{
+        'orderflow_stream_connected':True,'orderflow_stream_history_seconds':120,
+        'orderflow_stream_age_seconds':0,'orderflow_mid_price':100.,'of_30s_taker_imbalance':0.})
+    opened=datetime(2026,1,1,tzinfo=timezone.utc)
+    flow.observe_market(spec_id,'BTC',opened)
+    # No in-window observations; even a fresh latest quote cannot establish the outcome.
+    assert flow.resolve_open_events(opened+timedelta(minutes=10))==1
+    summary=flow.collection_summary(spec_id)
+    assert summary['unresolved_events']==1
+    assert summary['control']['events']==0
+
+
 def test_arm_then_confirm_keeps_baseline_and_confirmation_separate(monkeypatch, tmp_path):
     monkeypatch.setattr(journal, "DATA_DIR", tmp_path)
     monkeypatch.setattr(journal, "DB_PATH", tmp_path / "workflow.db")

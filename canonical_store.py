@@ -20,7 +20,7 @@ import journal
 STORE_ROOT = journal.DATA_DIR / "market_store"
 DUCKDB_PATH = journal.DATA_DIR / "research.duckdb"
 DEFAULT_CAP_GB = 10.0
-DEFAULT_RETENTION_DAYS = 180
+DEFAULT_RETENTION_DAYS = 45
 SNAPSHOT_SECONDS = 30
 _LOCK = threading.RLock()
 _LAST_MAINTENANCE: datetime | None = None
@@ -195,7 +195,9 @@ def _store_bytes() -> int:
     parquet = sum(path.stat().st_size for path in STORE_ROOT.rglob("*.parquet")) if STORE_ROOT.exists() else 0
     database = journal.DB_PATH.stat().st_size if journal.DB_PATH.exists() else 0
     duck = DUCKDB_PATH.stat().st_size if DUCKDB_PATH.exists() else 0
-    return int(parquet + database + duck)
+    extra = sum(p.stat().st_size for p in journal.DATA_DIR.glob("context.db*") if p.is_file())
+    extra += sum(p.stat().st_size for p in journal.DATA_DIR.glob(journal.DB_PATH.name + "-*") if p.is_file())
+    return int(parquet + database + duck + extra)
 
 
 def storage_cap_bytes() -> int:
@@ -204,6 +206,8 @@ def storage_cap_bytes() -> int:
 
 
 def storage_budget_available() -> bool:
+    if _store_bytes() >= storage_cap_bytes():
+        enforce_retention()
     return _store_bytes() < storage_cap_bytes()
 
 
@@ -325,27 +329,48 @@ def enforce_retention(now: datetime | None = None) -> dict[str, int]:
     if _LAST_MAINTENANCE and moment - _LAST_MAINTENANCE < timedelta(hours=1):
         return {"files_removed": 0, "bytes_removed": 0}
     _LAST_MAINTENANCE = moment
-    days = max(7, int(os.getenv("RESEARCH_RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS))))
+    # Dedicated raw policy replaces the old one-size-fits-all snapshot setting.
+    days = max(7, int(os.getenv("RESEARCH_RAW_RETENTION_DAYS", str(DEFAULT_RETENTION_DAYS))))
     cutoff = (moment - timedelta(days=days)).date().isoformat()
     removed = reclaimed = 0
+    from collection_health import init_health_db, summarize_partition
+    init_health_db()
+    with journal._connect() as conn:
+        pinned = {r[0] for r in conn.execute("SELECT DISTINCT parquet_path FROM retention_pins")}
+    paths = sorted(STORE_ROOT.rglob("*.parquet")) if STORE_ROOT.exists() else []
+    raw_bytes = sum(p.stat().st_size for p in paths)
+    raw_cap = raw_storage_cap_bytes()
+    recent = (moment - timedelta(days=2)).date().isoformat()
     if STORE_ROOT.exists():
-        for path in STORE_ROOT.rglob("*.parquet"):
+        for path in sorted(paths, key=lambda p: next((s for s in p.parts if s.startswith("date=")), "")):
             date_part = next((part.split("=", 1)[1] for part in path.parts if part.startswith("date=")), None)
-            if date_part and date_part < cutoff:
+            relative = path.relative_to(STORE_ROOT).as_posix()
+            if relative in pinned:
+                continue
+            if date_part and (date_part < cutoff or (raw_bytes > raw_cap and date_part < recent)):
+                if not path.resolve().is_relative_to(STORE_ROOT.resolve()) or path.is_symlink():
+                    raise ValueError("Retention target is outside the market store")
+                summarize_partition(relative)
                 size = path.stat().st_size
                 path.unlink()
+                with journal._connect() as conn:
+                    conn.execute("DELETE FROM canonical_market_snapshots WHERE parquet_path=?", (relative,))
                 removed += 1
                 reclaimed += size
+                raw_bytes -= size
     with journal._connect() as conn:
         conn.execute("DELETE FROM cross_exchange_buckets WHERE substr(bucket_at,1,10) < ?", (cutoff,))
         if removed:
-            conn.execute("DELETE FROM canonical_market_snapshots WHERE substr(bucket_at,1,10) < ?", (cutoff,))
             conn.execute(
                 "INSERT INTO storage_events(created_at,event_type,total_bytes,limit_bytes,details) VALUES (?,?,?,?,?)",
                 (moment.isoformat(), "retention", _store_bytes(), storage_cap_bytes(),
                  f"Removed {removed} expired Parquet partitions."),
             )
     return {"files_removed": removed, "bytes_removed": int(reclaimed)}
+
+
+def raw_storage_cap_bytes() -> int:
+    return int(max(.1, float(os.getenv("RESEARCH_RAW_STORAGE_CAP_GB", "4"))) * 1024 ** 3)
 
 
 def _row(source: str, symbol: str, received_at: str | datetime | pd.Timestamp,
@@ -413,6 +438,8 @@ def write_snapshots(rows: Iterable[dict[str, Any]], *, detect_gaps: bool = False
         groups.setdefault(str(row["parquet_path"]), []).append(row)
     with _LOCK:
         for relative, group in groups.items():
+            if sum(p.stat().st_size for p in STORE_ROOT.rglob("*.parquet")) >= raw_storage_cap_bytes():
+                raise StorageLimitError("Raw snapshot budget reached; pinned/recent evidence retained. Review retention or budget.")
             _write_partition(STORE_ROOT / relative, group)
         with journal._connect() as conn:
             for row in prepared:

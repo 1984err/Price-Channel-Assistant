@@ -9,6 +9,7 @@ from journal import save_backfill_event
 from market_data import fetch_hyperliquid_candles
 from research_engine import historical_price_events
 from canonical_store import storage_budget_available
+from study_registry import builtin_collection_enabled
 
 
 STATUS_FILE = Path(__file__).resolve().parent / ".secondary-research-status.json"
@@ -25,6 +26,8 @@ def select_secondary_universe(catalog: list[dict]) -> list[str]:
 
 
 def collect_secondary_once(catalog: list[dict]) -> dict:
+    if not builtin_collection_enabled("channel-incremental-value"):
+        return {"markets": 0, "new_events": 0, "errors": [], "state": "Retired"}
     markets = select_secondary_universe(catalog)
     written, errors = 0, []
     for symbol in markets:
@@ -46,6 +49,8 @@ def collect_secondary_once(catalog: list[dict]) -> dict:
 
 
 def secondary_collection_loop(catalog: list[dict]) -> None:
+    if not builtin_collection_enabled("channel-incremental-value"):
+        return
     # Let the primary scan complete before starting lower-priority API work.
     time.sleep(180)
     interval = max(1800, int(os.getenv("SECONDARY_RESEARCH_SECONDS", "3600")))

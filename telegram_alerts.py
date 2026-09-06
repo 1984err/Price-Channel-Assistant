@@ -26,31 +26,38 @@ def save_credentials(token: str, chat_id: str) -> None:
 
 def send_message(text: str, token: str | None = None, chat_id: str | None = None) -> None:
     stored_token, stored_chat = credentials()
-    last_error: Exception | None = None
     for attempt in range(3):
         try:
             response = requests.post(
                 f"https://api.telegram.org/bot{token or stored_token}/sendMessage",
-                json={"chat_id": chat_id or stored_chat, "text": text}, timeout=15,
+                json={"chat_id": chat_id or stored_chat, "text": text}, timeout=15, allow_redirects=False,
             )
             response.raise_for_status()
+            if response.status_code != 200:
+                raise requests.RequestException("Unexpected Telegram response")
             return
-        except requests.RequestException as exc:
-            last_error = exc
+        except requests.RequestException:
             if attempt < 2:
                 time.sleep(1.5 * (2 ** attempt))
-    raise RuntimeError(f"Telegram delivery failed after three attempts: {last_error}")
+    raise RuntimeError("Telegram delivery failed after three attempts. Check the connection and bot configuration.") from None
 
 
 def discover_chat_id(token: str) -> str:
     """Verify a BotFather token and return the most recent chat that contacted it."""
     base = f"https://api.telegram.org/bot{token.strip()}"
-    identity = requests.get(f"{base}/getMe", timeout=15)
-    if identity.status_code == 404:
-        raise ValueError("Telegram rejected this bot token. In BotFather, open the bot and generate a fresh token with /token.")
-    identity.raise_for_status()
-    updates = requests.get(f"{base}/getUpdates", timeout=15)
-    updates.raise_for_status()
+    try:
+        identity = requests.get(f"{base}/getMe", timeout=15, allow_redirects=False)
+        if identity.status_code == 404:
+            raise ValueError("Telegram rejected this bot token. Generate a fresh token in BotFather.")
+        identity.raise_for_status()
+        if identity.status_code != 200:
+            raise requests.RequestException("Unexpected Telegram response")
+        updates = requests.get(f"{base}/getUpdates", timeout=15, allow_redirects=False)
+        updates.raise_for_status()
+        if updates.status_code != 200:
+            raise requests.RequestException("Unexpected Telegram response")
+    except requests.RequestException:
+        raise RuntimeError("Telegram connection failed. Check the connection and bot configuration.") from None
     payload = updates.json()
     for update in reversed(payload.get("result", [])):
         message = update.get("message") or update.get("channel_post") or update.get("my_chat_member")

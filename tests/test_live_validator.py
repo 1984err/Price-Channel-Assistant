@@ -1,11 +1,34 @@
 import numpy as np
 import pandas as pd
+import json
+import pytest
 
 import journal
 import live_validator
 from live_validator import record_automatic_study_signals, resolve_automatic_study_signals
 from quant_workflow import (StudySpecification, append_state, live_validation_frame,
                             save_frozen_specification)
+
+
+@pytest.mark.parametrize('times,prices',[(['00:45'],[110.]),(['00:00','00:15','00:30'],[100.,100.,110.]),
+                                       (['00:00','00:30'],[100.,110.])])
+def test_expired_signal_never_uses_later_candle_or_bridges_missing_path(monkeypatch,tmp_path,times,prices):
+    monkeypatch.setattr(journal,'DATA_DIR',tmp_path)
+    monkeypatch.setattr(journal,'DB_PATH',tmp_path/'expiry.db')
+    from quant_workflow import record_live_signal
+    spec_id=save_frozen_specification(spec())
+    append_state(spec_id,'Live validation','Fixture')
+    record_live_signal(spec_id,'expiry-test','automatic',{
+        'market':'BTC','timeframe':'15m','direction':'long','signal_at':'2026-01-01T00:00:00Z',
+        'expires_at':'2026-01-01T00:30:00Z','entry':100.,'stop':90.,'target':105.,'timing_version':2})
+    candles=pd.DataFrame({'time':pd.to_datetime(['2026-01-01T'+t+':00Z' for t in times]),
+                          'open':prices,'high':prices,'low':prices,'close':prices})
+    assert resolve_automatic_study_signals('BTC','15m',candles)==1
+    outcome=json.loads(live_validation_frame(spec_id).query("event_type=='Outcome recorded'").iloc[0].payload_json)
+    assert outcome['result']!='Target'
+    assert outcome['result']=='Expired' if len(times)==3 else outcome['result']=='Unresolved'
+    if outcome['exit_at']:
+        assert pd.Timestamp(outcome['exit_at'])<=pd.Timestamp('2026-01-01T00:30:00Z')
 
 
 def spec():

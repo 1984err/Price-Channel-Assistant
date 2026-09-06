@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 import pandas as pd
+from study_registry import builtin_collection_enabled
 
 from focused_alerts import send_confirmed_lower_channels
 from focused_channels import (STUDY_VERSION, assess_lower_channel, init_focused_db, monitored_tickers,
@@ -31,6 +32,9 @@ from canonical_store import (init_store as init_canonical_store, record_cross_ex
                              register_symbol_mappings, storage_budget_available)
 from binance_stream import (BinanceCrossExchangeFlow, binance_cross_exchange_status,
                             start_binance_cross_exchange)
+from collection_health import set_expectations, sample_storage
+from context_data import collection_loop as context_collection_loop
+from forward_tests import collection_loop as forward_test_loop
 
 
 load_dotenv()
@@ -53,14 +57,6 @@ def write_heartbeat(markets: int, last_error: str | None = None,
                    "orderflow_error": orderflow.get("orderflow_stream_error"),
                    **cross_exchange}, handle)
     os.replace(temporary, HEARTBEAT_FILE)
-    try:
-        record_source_heartbeat(
-            "hyperliquid", expected_interval_seconds=max(60, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300")))
-        )
-    except Exception as exc:
-        # The JSON heartbeat was already written. A temporary SQLite writer
-        # collision must not terminate live market collection.
-        print(f"[Storage] heartbeat database update deferred: {exc}", flush=True)
     Path(os.path.join(os.path.dirname(__file__), ".collector-study-version")).write_text(
         STUDY_VERSION, encoding="utf-8"
     )
@@ -126,13 +122,18 @@ def scan_asset(symbol: str, metadata: dict | None = None) -> tuple[int, int]:
         "hyperliquid", symbol, context, exchange_at=context.get("orderflow_exchange_at"),
         expected_interval_seconds=max(60, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300"))),
     )
+    record_source_heartbeat("hyperliquid", expected_interval_seconds=max(
+        60, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300"))))
     resolved_live = resolve_automatic_study_signals(symbol, "15m", live.candles)
     created_live = record_automatic_study_signals(symbol, "15m", live.candles)
     if created_live or resolved_live:
         print(f"[{symbol}] live paper validation: {created_live} new, {resolved_live} resolved", flush=True)
-    vwap_created, _ = record_vwap_scan(symbol, live.candles, price, context, snapshot_id=snapshot)
-    if vwap_created:
-        print(f"[{symbol}] new frozen-VWAP zone event", flush=True)
+    if builtin_collection_enabled("vwap-return-zone"):
+        vwap_created, _ = record_vwap_scan(symbol, live.candles, price, context, snapshot_id=snapshot)
+        if vwap_created:
+            print(f"[{symbol}] new frozen-VWAP zone event", flush=True)
+    if not builtin_collection_enabled("channel-incremental-value"):
+        return 0, 0
     channel = assess_lower_channel(symbol, live.candles)
     if channel is None:
         return 0, 0
@@ -158,6 +159,9 @@ def scan_asset(symbol: str, metadata: dict | None = None) -> tuple[int, int]:
 
 def focused_watch_loop() -> None:
     """Recheck nearby prospective candidates in both research groups once per minute."""
+    if not any(builtin_collection_enabled(key) for key in
+               ("vwap-return-zone", "channel-incremental-value")):
+        return
     while True:
         if not storage_budget_available():
             time.sleep(60)
@@ -228,6 +232,8 @@ def run() -> None:
     init_focused_db()
     init_vwap_db()
     seconds = max(120, int(os.getenv("COLLECTOR_INTERVAL_SECONDS", "300")))
+    threading.Thread(target=context_collection_loop, name="context-data", daemon=True).start()
+    threading.Thread(target=forward_test_loop, name="forward-tests", daemon=True).start()
     catalog = list_hyperliquid_markets()
     catalog_by_symbol = {item["symbol"]: item for item in catalog}
     markets = configured_markets(catalog)
@@ -236,18 +242,20 @@ def run() -> None:
     snapshot_universe(catalog, markets)
     start_orderflow(markets)
     binance = start_binance_cross_exchange(markets)
+    set_expectations("hyperliquid", markets, seconds)
+    for source in ("hyperliquid_ws", "binance_spot_ws", "binance_futures_ws"):
+        set_expectations(source, sorted(set(markets) & set(binance.eligible_symbols)),
+                         max(5, min(30, int(os.getenv("CANONICAL_FLOW_SECONDS", "30")))))
     register_symbol_mappings(
         [mapping for venue in binance.mappings.values() for mapping in venue.values()]
     )
-    write_heartbeat(len(markets), None, orderflow_features(markets[0]), binance.status())
     threading.Thread(target=canonical_flow_snapshot_loop, args=(markets, binance),
                      name="canonical-flow-snapshots", daemon=True).start()
     threading.Thread(target=focused_watch_loop, name="lower-channel-watch", daemon=True).start()
     threading.Thread(target=secondary_collection_loop, args=(catalog,), name="secondary-research", daemon=True).start()
     threading.Thread(target=prospective_orderflow_loop, args=(markets,),
                      name="prospective-orderflow", daemon=True).start()
-    print(f"Studying 15-minute frozen-VWAP return zones and lower channels in {len(markets)} markets.")
-    print("Every active VWAP event and nearby detected boundary is rechecked approximately once per minute.")
+    print(f"Collecting shared market measurements in {len(markets)} markets.")
     cycles = 0
     while True:
         if not storage_budget_available():
@@ -269,7 +277,6 @@ def run() -> None:
             except Exception as exc:
                 last_error = f"{symbol}: {exc}"
                 print(f"[{symbol}] scan skipped: {exc}", flush=True)
-            write_heartbeat(len(markets), last_error, orderflow_features(markets[0]))
         cycles += 1
         scan_higher_timeframe_live_validation(markets)
         try:
@@ -277,11 +284,13 @@ def run() -> None:
         except Exception as exc:
             print(f"[Telegram] paper-signal alert will retry: {exc}", flush=True)
         write_heartbeat(len(markets), last_error, orderflow_features(markets[0]))
+        sample_storage()
         if cycles % 12 == 0:
             try:
                 catalog = list_hyperliquid_markets()
                 catalog_by_symbol = {item["symbol"]: item for item in catalog}
-                markets = configured_markets(catalog)
+                # Keep stream subscriptions and expected coverage consistent for
+                # this run. A restart selects the next eligible universe.
                 snapshot_universe(catalog, markets)
             except Exception as exc:
                 print(f"Universe refresh failed; retaining current markets: {exc}", flush=True)

@@ -14,6 +14,25 @@ ROOT = Path(__file__).resolve().parent
 # These tables are evidence, not product features.  Retired tables stay in the
 # database so a failed or superseded study cannot disappear from the record.
 EVIDENCE_CATALOG: dict[str, tuple[str, str]] = {
+    "research_question_links": ("Active", "Distinct follow-up questions linked to prior library evidence."),
+    "forward_contracts": ("Active", "Immutable behavior contracts and frozen decision rules."),
+    "forward_states": ("Active", "Forward lifecycle and terminal reasons."),
+    "forward_slots": ("Active", "Scheduled opportunities, missingness and captured entry inputs."),
+    "forward_pairs": ("Active", "Outcome-independent control matches with no reuse."),
+    "forward_outcomes": ("Active", "In-window outcomes and compact reproducible paths."),
+    "forward_decisions": ("Active", "Single final decisions and evidence hashes."),
+    "forward_runtime": ("Active", "Forward worker freshness and processing errors."),
+    "research_data_exposure": ("Active", "Viewed intervals shared with legacy research."),
+    "research_questions": ("Active", "Original neutral research questions."),
+    "research_question_messages": ("Active", "Question-scoped clarification history."),
+    "research_question_drafts": ("Active", "Append-only reviewed exploration interpretations."),
+    "exploration_runs": ("Active", "Exploration results, compact input evidence and calculation hashes."),
+    "exploration_exposure": ("Active", "Viewed periods that must not become untouched confirmation."),
+    "research_forward_outlines": ("Active", "Draft forward-test outlines; not active studies."),
+    "collection_expectations": ("Active", "Source/market observation schedules including outages."),
+    "storage_samples": ("Active", "Measured storage growth."),
+    "retention_pins": ("Active", "Explicit raw-evidence retention references."),
+    "market_partition_summaries": ("Active", "Compact summaries retained before raw expiry."),
     "canonical_market_snapshots": ("Active", "Shared market measurements referenced by every study."),
     "canonical_symbol_mappings": ("Active", "Verified source-to-canonical market mappings."),
     "cross_exchange_buckets": ("Active", "Synchronized Hyperliquid and Binance flow comparisons."),
@@ -73,6 +92,9 @@ REQUIRED_FILES = (
     "app.py", "collector.py", "canonical_store.py", "quant_workflow.py",
     "study_modules.py", "experiment_runner.py", "workflow_runner.py",
     "pages/New_Study.py", "pages/Research_Inbox.py", "pages/Settings.py",
+    "pages/Ask_Explore.py", "question_workflow.py", "proposal_conversion.py", "context_data.py",
+    "pages/Forward_Tests.py", "forward_tests.py", "forward_statistics.py", "research_exposure.py",
+    "pages/Research_Library.py", "research_library.py",
 )
 
 
@@ -88,11 +110,17 @@ def _initialize_current_schema() -> None:
     from quant_workflow import init_workflow_db
     from study_registry import init_db as init_study_registry
     from study_notifications import init_notification_db
+    from question_workflow import init_db as init_questions
+    from forward_tests import init_db as init_forward
+    from research_library import init_db as init_library
 
     init_store()
     init_workflow_db()
     init_study_registry()
     init_notification_db()
+    init_questions()
+    init_forward()
+    init_library()
 
 
 def _link_existing_canonical_snapshots(conn) -> int:

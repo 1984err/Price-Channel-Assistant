@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 
 import pandas as pd
 
@@ -79,8 +80,8 @@ def record_automatic_study_signals(symbol: str, timeframe: str, candles: pd.Data
         entry, atr = float(event.close), float(event.atr)
         stop = entry - direction * float(spec.outcome.get("stop_atr") or 1) * atr
         target = entry + direction * float(spec.outcome.get("target_atr") or 1) * atr
-        signal_at = pd.to_datetime(event.event_at, utc=True)
         width = pd.Timedelta({"15m": "15min", "1h": "1h", "4h": "4h", "8h": "8h", "1d": "1d"}[timeframe])
+        signal_at = pd.to_datetime(event.event_at, utc=True) + width
         expires = signal_at + width * int(spec.outcome["horizon_bars"])
         detected_at = pd.Timestamp.now(tz="UTC")
         close_time = event.get("close_time")
@@ -102,6 +103,7 @@ def record_automatic_study_signals(symbol: str, timeframe: str, candles: pd.Data
             "entry": entry, "stop": stop, "target": target, "expires_at": expires.isoformat(),
             "modeled_cost_bps": 2 * float(spec.costs.get("fee_bps", 0)) + 2 * float(spec.costs.get("slippage_bps", 0)),
             "study_version": specification_id,
+            "timing_version": 2,
         })
         try:
             deliver_pending_study_alerts(specification_id)
@@ -130,28 +132,39 @@ def resolve_automatic_study_signals(symbol: str, timeframe: str, candles: pd.Dat
                 continue
             signal_at = pd.to_datetime(payload["signal_at"], utc=True)
             expires = pd.to_datetime(payload["expires_at"], utc=True)
-            future = candles[pd.to_datetime(candles.time, utc=True) > signal_at].sort_values("time")
+            width = pd.Timedelta({"15m": "15min", "1h": "1h", "4h": "4h", "8h": "8h", "1d": "1d"}[timeframe])
+            entry_boundary = signal_at if payload.get('timing_version') == 2 else signal_at + width
+            future = candles[pd.to_datetime(candles.time, utc=True) >= entry_boundary].sort_values("time")
             direction = 1 if payload["direction"] == "long" else -1
             stop, target, entry = float(payload["stop"]), float(payload["target"]), float(payload["entry"])
             exit_price, result, exit_at = None, None, None
+            expected = entry_boundary
             for candle in future.itertuples():
+                opened = pd.to_datetime(candle.time, utc=True)
+                closed = opened + width
+                if opened != expected or closed > expires or not all(math.isfinite(float(v)) and float(v)>0 for v in (candle.high,candle.low,candle.close)):
+                    result = 'Unresolved'
+                    break
+                expected = closed
                 target_hit = float(candle.high) >= target if direction > 0 else float(candle.low) <= target
                 stop_hit = float(candle.low) <= stop if direction > 0 else float(candle.high) >= stop
                 if stop_hit:  # Conservative stop-first treatment for ambiguous candles.
-                    exit_price, result, exit_at = stop, "Stop", candle.time
+                    exit_price, result, exit_at = stop, "Stop", closed
                     break
                 if target_hit:
-                    exit_price, result, exit_at = target, "Target", candle.time
+                    exit_price, result, exit_at = target, "Target", closed
                     break
-                if pd.to_datetime(candle.time, utc=True) >= expires:
-                    exit_price, result, exit_at = float(candle.close), "Expired", candle.time
+                if closed == expires:
+                    exit_price, result, exit_at = float(candle.close), "Expired", closed
                     break
+            if result is None and pd.Timestamp.now(tz='UTC') >= expires + width:
+                result = 'Unresolved'
             if result is None:
                 continue
-            net = direction * (exit_price / entry - 1) - float(payload.get("modeled_cost_bps") or 0) / 10_000
+            net = None if result == 'Unresolved' else direction * (exit_price / entry - 1) - float(payload.get("modeled_cost_bps") or 0) / 10_000
             append_live_outcome(specification_id, signal.signal_key, "automatic", {
-                "result": result, "exit": exit_price, "exit_at": pd.to_datetime(exit_at, utc=True).isoformat(),
-                "net_return": net, "execution_rule": "Conservative stop-first candle handling",
+                "result": result, "exit": exit_price, "exit_at": None if exit_at is None else pd.to_datetime(exit_at, utc=True).isoformat(),
+                "net_return": net, "execution_rule": "Only complete consecutive candles wholly inside the interval; conservative stop-first handling. Missing paths remain unresolved.",
             })
             resolved += 1
     return resolved
