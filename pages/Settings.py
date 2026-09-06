@@ -16,7 +16,7 @@ from collection_health import coverage_frame, source_freshness, growth_summary
 from context_data import status_frame as context_status, import_etf_csv, series_status_frame, cryptodata_key
 
 
-st.set_page_config(page_title="Settings · Strategy Designer", page_icon="SD", layout="wide")
+st.set_page_config(page_title="Settings · Market Research Hub", page_icon="🔎", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
 [data-testid="stSidebar"]{border-right:1px solid #23263a}
@@ -219,7 +219,7 @@ def system_integrity_report():
 with st.expander("System integrity"):
     integrity = system_integrity_report()
     if integrity["ready"]:
-        st.success("Strategy Designer is fully migrated and the research database passed its integrity check.")
+        st.success("Market Research Hub is fully migrated and the research database passed its integrity check.")
     else:
         st.error("The final migration or an integrity check needs attention.")
     st.write(f"Active research records catalogued: {integrity['active_evidence_rows']:,}")

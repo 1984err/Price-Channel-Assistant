@@ -7,7 +7,7 @@ $LegacyPortFile = Join-Path $ProjectDir ".channel-edge.port"
 
 $ActivePidFile = if (Test-Path -LiteralPath $PidFile) { $PidFile } elseif (Test-Path -LiteralPath $LegacyPidFile) { $LegacyPidFile } else { $null }
 if (-not $ActivePidFile) {
-    Write-Host "Strategy Designer is not running, or its PID file is missing."
+    Write-Host "Market Research Hub is not running, or its PID file is missing."
     exit 0
 }
 
@@ -16,10 +16,10 @@ $DashboardPid = [int](Get-Content -LiteralPath $ActivePidFile -Raw)
 $Process = Get-Process -Id $DashboardPid -ErrorAction SilentlyContinue
 if ($Process) {
     Stop-Process -Id $DashboardPid
-    Write-Host "Strategy Designer stopped (PID $DashboardPid)."
+    Write-Host "Market Research Hub stopped (PID $DashboardPid)."
 }
 else {
-    Write-Host "The saved Strategy Designer process is no longer running."
+    Write-Host "The saved Market Research Hub process is no longer running."
 }
 
 Remove-Item -LiteralPath $ActivePidFile -Force

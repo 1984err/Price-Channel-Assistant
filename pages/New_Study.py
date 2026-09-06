@@ -19,7 +19,7 @@ from study_notifications import (notification_enabled, set_notification_enabled,
                                  trade_definition_status)
 
 
-st.set_page_config(page_title="Create a Study · Strategy Designer", page_icon="SD", layout="wide")
+st.set_page_config(page_title="Create a Study · Market Research Hub", page_icon="🔎", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
 [data-testid="stSidebar"]{border-right:1px solid #23263a}

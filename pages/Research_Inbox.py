@@ -10,7 +10,7 @@ from study_registry import studies_frame
 from quant_workflow import specifications_frame
 
 
-st.set_page_config(page_title="AI Research Inbox · Strategy Designer", page_icon="SD", layout="wide")
+st.set_page_config(page_title="AI Research Inbox · Market Research Hub", page_icon="🔎", layout="wide")
 st.markdown("""<style>
 .stApp,[data-testid="stAppViewContainer"],[data-testid="stHeader"],[data-testid="stSidebar"]{background:#000}
 [data-testid="stSidebar"]{border-right:1px solid #23263a}

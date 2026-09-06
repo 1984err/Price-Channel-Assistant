@@ -22,7 +22,7 @@ if ($ExistingPidFile) {
     $ExistingProcess = Get-Process -Id $ExistingPid -ErrorAction SilentlyContinue
     if ($ExistingProcess) {
         $ExistingPort = if (Test-Path -LiteralPath $ExistingPortFile) { Get-Content -LiteralPath $ExistingPortFile -Raw } else { "unknown" }
-        Write-Host "Strategy Designer is already running (PID $ExistingPid, port $ExistingPort)."
+        Write-Host "Market Research Hub is already running (PID $ExistingPid, port $ExistingPort)."
         if (-not $NoBrowser -and $ExistingPort -ne "unknown") {
             Start-Process "http://127.0.0.1:$ExistingPort"
         }
@@ -75,7 +75,7 @@ Set-Content -LiteralPath $PidFile -Value $Process.Id
 Set-Content -LiteralPath $PortFile -Value $Port
 
 $Url = "http://127.0.0.1:$Port"
-Write-Host "Strategy Designer started at $Url (PID $($Process.Id))."
+Write-Host "Market Research Hub started at $Url (PID $($Process.Id))."
 Write-Host "Stop it with: .\stop_dashboard.cmd"
 Start-Sleep -Milliseconds 900
 if (-not $NoBrowser) {

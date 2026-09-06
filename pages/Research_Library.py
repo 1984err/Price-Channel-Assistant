@@ -3,7 +3,7 @@ import pandas as pd
 import streamlit as st
 import research_library as library
 
-st.set_page_config(page_title='Research Library · Research workspace',page_icon='📚',layout='wide')
+st.set_page_config(page_title='Research Library · Market Research Hub',page_icon='📚',layout='wide')
 st.title('Research Library')
 st.caption('Find what was asked, what was learned, and why a study ended. Reuse a question without treating old evidence as fresh confirmation.')
 records=library.entries()

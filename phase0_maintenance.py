@@ -137,7 +137,7 @@ def database_report() -> dict[str, Any]:
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Compact redundant Strategy Designer research storage.")
+    parser = argparse.ArgumentParser(description="Compact redundant Market Research Hub research storage.")
     parser.add_argument("--apply", action="store_true", help="Write summaries and delete verified raw duplicates.")
     parser.add_argument("--vacuum", action="store_true", help="Reclaim unused SQLite pages after compaction.")
     args = parser.parse_args()

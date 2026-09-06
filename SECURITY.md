@@ -1,4 +1,4 @@
-# Security
+# Market Research Hub security
 
 ## Secrets
 
@@ -8,7 +8,7 @@ If a secret is committed, removing the file in a later commit is insufficient. R
 
 ## Scope
 
-Strategy Designer reads public market data and optional research APIs. It does not need wallet access, exchange trading permissions, seed phrases, or private keys.
+Market Research Hub reads public market data and optional research APIs. It does not need wallet access, exchange trading permissions, seed phrases, or private keys.
 
 Historical simulations and live-validation entries are paper research records. The application does not place orders, connect a wallet, or request exchange-trading credentials. Thesis text, frozen definitions, experiment results and paper entries may reveal private strategy information and remain inside the Git-ignored local database.
 

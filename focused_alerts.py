@@ -111,7 +111,7 @@ def send_confirmed_lower_channels() -> int:
             continue
         flow_summary = _orderflow_summary(context)
         send_message(
-            "Strategy Designer — channel-study proximity\n"
+            "Market Research Hub — channel-study proximity\n"
             f"{row.ticker} · 15-minute channel\n"
             f"{flow_summary}\n"
             f"Status: {proximity}\n"
@@ -127,7 +127,7 @@ def send_confirmed_lower_channels() -> int:
         if not _allowed_asset(str(row.ticker), settings):
             continue
         send_message(
-            "Strategy Designer — channel-study recovery\n"
+            "Market Research Hub — channel-study recovery\n"
             f"{row.ticker} · 15-minute channel\n"
             f"Price returned inside after touching the projected lower boundary.\n"
             f"Line clarity {row.quality:.0f}/100 · {int(row.touches)} prior contacts\n"

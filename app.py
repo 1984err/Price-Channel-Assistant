@@ -1,7 +1,7 @@
 """One navigation shell for the neutral research workspace."""
 import streamlit as st
 from research_service import service_status
-st.set_page_config(page_title='Research workspace',page_icon='🔎',layout='wide')
+st.set_page_config(page_title='Market Research Hub',page_icon='🔎',layout='wide')
 def ask_alias():
     st.switch_page('pages/Ask_Explore.py')
 pages=[
@@ -17,7 +17,8 @@ pages=[
 ]
 page=st.navigation(pages)
 with st.sidebar:
-    st.caption('Research workspace')
+    st.title('Market Research Hub')
+    st.caption('Explore ideas. Test with data. Understand the evidence.')
     status=service_status()
     st.caption('● Shared collection is current' if status.get('healthy') else 'Shared collection needs attention' if status.get('running') else 'Shared collection is stopped')
     st.caption('Collection health does not tell us whether a hypothesis is supported.')

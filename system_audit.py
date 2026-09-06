@@ -172,7 +172,7 @@ def _link_existing_canonical_snapshots(conn) -> int:
 
 
 def apply_cutover(*, verify: bool = True) -> dict[str, Any]:
-    """Finalize the Strategy Designer cutover without deleting research evidence."""
+    """Finalize the Market Research Hub cutover without deleting research evidence."""
     _initialize_current_schema()
     now = datetime.now(timezone.utc).isoformat()
     with journal._connect() as conn:
@@ -215,7 +215,7 @@ def apply_cutover(*, verify: bool = True) -> dict[str, Any]:
             )
         details = {
             "schema_phase": 7,
-            "product": "Strategy Designer",
+            "product": "Market Research Hub",
             "legacy_generic_alert_rules_retired": retired_rules,
             "existing_canonical_references_linked": linked_references,
             "evidence_policy": "preserved",

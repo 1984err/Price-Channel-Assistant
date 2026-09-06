@@ -157,7 +157,7 @@ def review_strategy_change(payload: dict[str, Any]) -> str:
 def review_research_director(payload: dict[str, Any]) -> str:
     """Create a manual research memo; the model has no mutation authority."""
     prompt = (
-        "You are the skeptical quantitative investment committee for Strategy Designer. Your goal is finding durable edge, not defending any registered study, indicator, market story, or prior development effort. "
+        "You are the skeptical quantitative investment committee for Market Research Hub. Your goal is finding durable edge, not defending any registered study, indicator, market story, or prior development effort. "
         "The supplied mission is permanent unless a human changes its version. Treat every assumption as unproven and "
         "actively try to falsify it. Ask whether the same behavior occurs without a line and whether regime, momentum, "
         "liquidity, positioning, asset selection, or measurement design explains the result better. Line clarity and "
@@ -210,7 +210,7 @@ def critique_strategy_thesis(payload: dict[str, Any]) -> str:
     """Critique a proposed study without creating, running, or changing one."""
     supported_names = ", ".join(proposal_engine_catalog())
     prompt = (
-        "You are the skeptical intake committee for Strategy Designer, a controlled quantitative research workshop. "
+        "You are the skeptical intake committee for Market Research Hub, a controlled quantitative research workshop. "
         "Your job is to reject vague, circular, untestable, data-mined, or economically unrealistic theses and turn "
         "a worthwhile idea into the smallest falsifiable experiment. Use only the supplied data catalog and supported "
         "engines. Never imply that unavailable data exists. Never approve a study merely because a related backtest "

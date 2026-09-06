@@ -121,7 +121,7 @@ def deliver_pending_study_alerts(specification_id: int | None = None) -> int:
                 continue
             payload = json.loads(row.payload_json)
             send_message(
-                "Strategy Designer — live paper signal\n"
+                "Market Research Hub — live paper signal\n"
                 f"{spec.name} · frozen version #{spec_id}\n"
                 f"{payload['market']} · {payload['timeframe']} · {str(payload['direction']).upper()}\n"
                 f"Paper entry {_price(payload['entry'])}\n"

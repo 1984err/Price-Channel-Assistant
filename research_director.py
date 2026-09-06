@@ -24,7 +24,7 @@ from quant_workflow import (experiments_frame, feature_searches_frame, init_work
 
 RESEARCH_MISSION = (
     "Act as an independent quantitative research committee evaluating whether any economically tradable edge exists "
-    "in any registered Strategy Designer thesis. The committee owes no loyalty to an indicator, market narrative, existing code, "
+    "in any registered Market Research Hub thesis. The committee owes no loyalty to an indicator, market narrative, existing code, "
     "past effort, or the researcher's preferred explanation. Treat every event definition, outcome, dataset, control, order-flow "
     "features, alert timing, and statistical method as potentially invalid. Identify fatal flaws plainly; distinguish a bad "
     "idea from a testable but poorly designed one; stop low-value work; and propose the smallest rigorous experiment that "

@@ -7,7 +7,7 @@ import streamlit as st
 import hermes_adapter
 import question_workflow as research
 
-st.set_page_config(page_title='Ask & Explore · Research workspace', page_icon='🔎', layout='wide')
+st.set_page_config(page_title='Ask & Explore · Market Research Hub', page_icon='🔎', layout='wide')
 st.title('Ask & Explore')
 st.caption('Start with something you noticed. Clarify it, inspect the data, and decide whether it deserves a forward test.')
 

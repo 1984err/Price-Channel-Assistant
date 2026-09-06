@@ -7,7 +7,7 @@ import streamlit as st
 import forward_tests as forward
 import journal
 
-st.set_page_config(page_title='Forward Tests · Research workspace',page_icon='🔬',layout='wide')
+st.set_page_config(page_title='Forward Tests · Market Research Hub',page_icon='🔬',layout='wide')
 st.title('Forward Tests')
 st.caption('Freeze a question, collect fresh comparisons, and get an answer at an agreed date. A positive average by itself is not confirmation.')
 forward.init_db()
