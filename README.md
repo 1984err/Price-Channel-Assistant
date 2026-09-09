@@ -2,6 +2,8 @@
 
 **Explore ideas. Test with data. Understand the evidence.**
 
+https://github.com/user-attachments/assets/8cdc7661-be0c-43b0-9213-ca9bedd12192
+
 Market Research Hub is a local workspace for evaluating market theories. Bring a question, make it measurable, explore recorded data, and decide whether it deserves a test on fresh observations. Keep the question, evidence, limitations and next decision together.
 
 Its purpose is to help you understand what the evidence means, including when it is too weak or incomplete to answer. Strategy development is a possible later step; a positive average is not proof of a useful relationship or a profitable strategy.
